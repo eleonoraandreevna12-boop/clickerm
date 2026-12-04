@@ -1,4 +1,4 @@
-name: Build APK
+ name: Build APK
 on:
   workflow_dispatch:
   push:
@@ -109,19 +109,22 @@ jobs:
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
               override fun onInterrupt() {}
 
-              fun tap(x: Float, y: Float, onResult: (Boolean) -> Unit) {
+              // onResult(успех, сколько мс нажатие ждало очереди главного потока, сколько мс прошло до конца жеста)
+              fun tap(x: Float, y: Float, onResult: (Boolean, Double, Double) -> Unit) {
+                  val t0 = System.nanoTime()
                   // в начало очереди главного потока: нажатие не ждёт анимации и перерисовки
                   h.postAtFrontOfQueue {
+                      val q = (System.nanoTime() - t0) / 1e6
                       val path = Path().apply { moveTo(x, y) }
                       val g = GestureDescription.Builder()
                           .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
                           .build()
                       val cb = object : AccessibilityService.GestureResultCallback() {
-                          override fun onCompleted(gestureDescription: GestureDescription?) { onResult(true) }
-                          override fun onCancelled(gestureDescription: GestureDescription?) { onResult(false) }
+                          override fun onCompleted(gestureDescription: GestureDescription?) { onResult(true, q, (System.nanoTime() - t0) / 1e6) }
+                          override fun onCancelled(gestureDescription: GestureDescription?) { onResult(false, q, (System.nanoTime() - t0) / 1e6) }
                       }
                       val ok = dispatchGesture(g, cb, null)
-                      if (!ok) onResult(false)
+                      if (!ok) onResult(false, q, -1.0)
                   }
               }
           }
@@ -144,6 +147,7 @@ jobs:
           class MainActivity : Activity() {
               private lateinit var tol: EditText
               private lateinit var lead: EditText
+              private lateinit var logView: TextView
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
@@ -174,6 +178,8 @@ jobs:
                       startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                   }
                   btn("3. Запустить") { launch() }
+                  btn("4. Лог последнего запуска: поделиться") { shareLog() }
+                  logView = text("")
 
                   text("\nПосле запуска появится кружок.\n\n" +
                        "• Тап по кружку — старт / стоп.\n" +
@@ -185,11 +191,32 @@ jobs:
                        "• Лампочки внизу кружка: слева — стрелка найдена, справа — зона найдена. " +
                        "Кружок вспыхивает зелёным, когда стрелка касается зоны, и белым при нажатии. Они работают и до старта.\n" +
                        "• Первое касание после смены зоны программа использует, чтобы запомнить, где зона; жмёт со следующего прохода.\n" +
-                       "• Закрыть программу — кнопка «Закрыть» в шторке уведомлений.")
+                       "• Закрыть программу — кнопка «Закрыть» в шторке уведомлений.\n\n" +
+                       "ЖУРНАЛ ДЛЯ РАЗБОРА. После каждой остановки в «Загрузки» (Downloads) сохраняются:\n" +
+                       "   Clicker_….txt — журнал: каждое нажатие, где остановилась стрелка, ошибка в мс;\n" +
+                       "   Clicker_snap_….png — что видела программа (до 8 снимков за запуск).\n" +
+                       "Во время теста включи запись экрана, кружок должен быть виден: его вспышки показывают моменты нажатий.")
                   setContentView(ScrollView(this).apply { addView(root) })
 
                   if (Build.VERSION.SDK_INT >= 33)
                       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+              }
+
+              override fun onResume() { super.onResume(); refreshLog() }
+
+              private fun refreshLog() {
+                  val f = java.io.File(filesDir, "last_log.txt")
+                  logView.text = if (!f.exists()) "Лога ещё нет: он появится после первой остановки."
+                      else "Последний лог:\n" + f.readLines().take(3).joinToString("\n")
+              }
+
+              private fun shareLog() {
+                  val f = java.io.File(filesDir, "last_log.txt")
+                  if (!f.exists()) { toast("Лога ещё нет"); return }
+                  var t = f.readText()
+                  if (t.length > 90000) t = t.take(1500) + "\n...\n" + t.takeLast(85000)
+                  val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t)
+                  startActivity(Intent.createChooser(i, "Поделиться логом"))
               }
 
               private fun launch() {
@@ -225,9 +252,11 @@ jobs:
 
           import android.animation.ValueAnimator
           import android.app.*
+          import android.content.ContentValues
           import android.content.Intent
           import android.content.pm.ServiceInfo
           import android.content.res.Configuration
+          import android.graphics.Bitmap
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
@@ -242,6 +271,7 @@ jobs:
           import android.media.projection.MediaProjection
           import android.media.projection.MediaProjectionManager
           import android.os.*
+          import android.provider.MediaStore
           import android.util.DisplayMetrics
           import android.util.TypedValue
           import android.view.Gravity
@@ -317,14 +347,21 @@ jobs:
               const val LATE_TOL_FRAC = 0.5       // можно опоздать не больше этой доли полуширины зоны (в мс), иначе ждём следующий проход
               const val LATE_CAP_MS = 20.0        // но не больше стольких мс
               const val LEAD_MAX_MS = 300
-              const val LEAD_CAL_SPAN_MS = 30     // самонастройка уходит от твоего упреждения не дальше чем на столько мс
+              const val LEAD_CAL_SPAN_MS = 60     // самонастройка уходит от твоего упреждения не дальше чем на столько мс
               const val REARM_MS = 300L           // пауза после нажатия
 
               // --- самонастройка упреждения по месту остановки стрелки ---
-              const val CAL_GAIN = 0.2            // 0 = выключить самонастройку, 0.5 = быстро, но шумно
+              const val CAL_GAIN = 0.25           // 0 = выключить самонастройку, 0.5 = быстро, но шумно
+              const val CAL_GAIN_FIRST = 0.6      // первые попытки после старта подстраиваемся резче, чтобы быстрее найти задержку нажатия
+              const val CAL_FIRST_N = 3
               const val CAL_MAX_ERR_MS = 120.0    // ошибки больше этой считаем случайностью
               const val CAL_STILL_MS = 120        // стрелка не двигалась столько мс = остановилась
               const val MISS_AFTER_MS = 350       // стрелка всё ещё бежит через столько мс после нажатия = промах
+
+              // --- журнал и снимки (файлы попадают в «Загрузки») ---
+              const val LOG_MAX_LINES = 2500
+              const val SNAP_MAX = 8              // сколько снимков «что видит программа» сохранять за запуск
+              const val STAT_EVERY_MS = 2000L     // как часто писать в журнал качество слежения
           }
 
           class OverlayService : Service() {
@@ -446,6 +483,29 @@ jobs:
               private var leadBase = 80
               private val calErrs = IntArray(6)
               private var calErrN = 0
+              private var calN = 0
+              private var lastTickE = Float.NaN
+              private var aDistinct = false
+              @Volatile private var framesDist = 0
+
+              // ---- журнал попыток и снимки ----
+              private val logLines = ArrayList<String>()
+              private val stopErrs = ArrayList<Double>()
+              private var runT0Ns = 0L
+              private var runId = 0
+              private var runStartWall = ""
+              private var logSaved = true
+              @Volatile private var crossN = 0
+              private var snapCount = 0
+              private var snapLineDone = false
+              private var lnMx = 0.0
+              private var lnMy = 0.0
+              private var lnUx = 0.0
+              private var lnUy = -1.0
+              private var lnNs = 0L
+              private var lastStatNs = 0L
+              private var winDist = 0
+              private var winLine = 0
 
               private var aiming = true
               private var expanded = false
@@ -658,8 +718,9 @@ jobs:
               private fun click() {
                   val s = ClickerAccessibility.inst ?: return
                   clicks++
-                  s.tap((tx + offX).toFloat(), (ty + offY).toFloat()) { ok ->
+                  s.tap((tx + offX).toFloat(), (ty + offY).toFloat()) { ok, queueMs, doneMs ->
                       if (ok) { tapOk++ } else { tapFail++ }
+                      lg("TAP", "ok=${if (ok) 1 else 0} queue_ms=${f1(queueMs)} done_ms=${f1(doneMs)}")
                   }
                   flashUntilNs = System.nanoTime() + 200_000_000L      // белая вспышка кружка при каждом нажатии
                   ui.post { bubble.invalidate() }
@@ -697,7 +758,7 @@ jobs:
                   val x1 = min(n.width, bx + fw)
                   val y1 = min(n.height, by + fh)
                   aTs = n.timestamp
-                  aNn = 0; aZn = 0; aHaveE = false
+                  aNn = 0; aZn = 0; aHaveE = false; aDistinct = false
                   if (x1 - x0 < 16 || y1 - y0 < 16) return 1
 
                   // шаг выборки: чем больше рамка, тем реже берём точки
@@ -789,6 +850,7 @@ jobs:
                   }
 
                   // стрелка: только на кадре, где что-то реально сдвинулось
+                  aDistinct = distinct && haveHist2
                   if (distinct && haveHist2 && nn >= Tune.NEEDLE_MIN_PTS && nz >= Tune.ZONE_MIN_PX) analyzeNeedle(nn)
                   1
               }
@@ -943,6 +1005,7 @@ jobs:
                       if (p > pmax) pmax = p
                   }
                   if (pmax > pmin) aHalfPx = ((pmax - pmin) / 2.0).toFloat().coerceIn(2f, max(4f, min(fw, fh) * 0.2f))
+                  lnMx = mx; lnMy = my; lnUx = ux; lnUy = uy; lnNs = System.nanoTime()
                   aHaveE = true
               }
 
@@ -962,6 +1025,7 @@ jobs:
                   }
                   omegaPrior = if (li >= 0 && bd < 0.12f) Tune.SPEED_DEG_S[min(li + 1, Tune.SPEED_DEG_S.size - 1)]
                       else if (c > 0f) c * 1.15f else 0f
+                  if (running) lg("ROUND", "from_w=${f1(c.toDouble())} level=${li + 1} prior=${f1(omegaPrior.toDouble())}")
                   omega = 0f; omegaN = 0; omegaRej = 0
                   phiOk = false
                   resetSweep()
@@ -970,8 +1034,16 @@ jobs:
               private fun startRun() {
                   waitChange = false; blockUntilNs = 0L; calibPending = false
                   clicks = 0; tapOk = 0; tapFail = 0; hits = 0; misses = 0; skippedLate = 0
-                  calErrN = 0; leadBase = leadMs
-                  framesAll = 0; framesLine = 0; turns = 0; lastErr = null
+                  calErrN = 0; calN = 0; leadBase = leadMs
+                  framesAll = 0; framesDist = 0; framesLine = 0; turns = 0; lastErr = null
+                  crossN = 0; snapCount = 0; snapLineDone = false; lastStatNs = 0L; winDist = 0; winLine = 0
+                  synchronized(logLines) { logLines.clear() }
+                  synchronized(stopErrs) { stopErrs.clear() }
+                  runId++
+                  runT0Ns = System.nanoTime()
+                  runStartWall = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+                  logSaved = false
+                  lg("START", "wall=$runStartWall lead=$leadMs tol=$tol")
               }
 
               private fun touchNow(nowNs: Long) {
@@ -1009,11 +1081,16 @@ jobs:
                                   rhoOk = true
                               }
                               touchNow(nowNs)
+                              if (running) {
+                                  crossN++
+                                  lg("CROSS", "w=${f1(omega.toDouble())} th=${f1(th.toDouble())} phi=${f1(phi.toDouble())} rho=${f1(rho.toDouble())} dir=$swDir " +
+                                      "ready=${if (omegaN > 0 || omegaPrior > 0f) 1 else 0} blocked=${if (nowNs < blockUntilNs) 1 else 0}")
+                              }
                           }
                       }
                   }
                   if (abs(e) <= aHalfPx) touchNow(nowNs)
-                  lastTh = th; lastE = e; lastTickNs = nowNs; lastTickTh = th
+                  lastTh = th; lastE = e; lastTickNs = nowNs; lastTickTh = th; lastTickE = e
                   if (tkN == tkT.size) {
                       for (i in 1 until tkT.size) { tkT[i - 1] = tkT[i]; tkA[i - 1] = tkA[i] }
                       tkN--
@@ -1068,12 +1145,27 @@ jobs:
                   val frameNs = if (aTs > 0 && abs(nowNs - aTs) < 500_000_000L) aTs else nowNs
 
                   // зона прыгнула или пропала -> новый раунд: старая траектория и направление на зону не нужны
-                  if (zoneNow && prevZx >= 0f && hypot(aZx - prevZx, aZy - prevZy) > 30f) { resetSweep(); phiOk = false }
-                  if (zoneNow) { prevZx = aZx; prevZy = aZy } else { prevZx = -1f; resetSweep(); phiOk = false }
+                  if (zoneNow && prevZx >= 0f && hypot(aZx - prevZx, aZy - prevZy) > 30f) {
+                      resetSweep(); phiOk = false
+                      if (running) lg("ZONE", "moved x=${aZx.toInt()} y=${aZy.toInt()}")
+                  }
+                  if (zoneNow) {
+                      if (prevZx < 0f && running) lg("ZONE", "found x=${aZx.toInt()} y=${aZy.toInt()} samples=$aZn")
+                      prevZx = aZx; prevZy = aZy
+                  } else {
+                      if (prevZx >= 0f && running) lg("ZONE", "lost")
+                      prevZx = -1f; resetSweep(); phiOk = false
+                  }
 
                   framesAll++
+                  if (aDistinct) { framesDist++; winDist++ }
                   val haveE = aHaveE
-                  if (haveE) { framesLine++; lastLineNs = nowNs; trackTick(frameNs, aE, aTh, nowNs) }
+                  if (haveE) { framesLine++; winLine++; lastLineNs = nowNs; trackTick(frameNs, aE, aTh, nowNs) }
+                  if (haveE && running && !snapLineDone) { snapLineDone = true; saveSnap("line") }
+                  if (running && nowNs - lastStatNs > Tune.STAT_EVERY_MS * 1_000_000L) {
+                      if (lastStatNs != 0L) lg("STAT", "distinct=$winDist lines=$winLine zone=${if (zoneNow) 1 else 0} w=${f1(omega.toDouble())} phi_ok=${if (phiOk) 1 else 0} lead=$leadMs")
+                      lastStatNs = nowNs; winDist = 0; winLine = 0
+                  }
 
                   // лампочки на кружке: загораются сразу, как только изменилось
                   val lN = nowNs - lastLineNs < 150_000_000L
@@ -1091,19 +1183,32 @@ jobs:
                       val dtMs = (nowNs - fireNs) / 1e6
                       if (dtMs > 900 || !zoneNow) {
                           calibPending = false
+                          lg("NOSTOP", "dt_ms=${f1(dtMs)} zone=${if (zoneNow) 1 else 0}")
                       } else if (dtMs > 60 && (nowNs - lastTickNs) / 1e6 >= Tune.CAL_STILL_MS && lastTickNs >= fireNs - 40_000_000L) {
                           calibPending = false
-                          if (fireOmega >= Tune.OMEGA_MIN_DEG_S && Tune.CAL_GAIN > 0.0 && !lastTickTh.isNaN()) {
+                          if (fireOmega >= Tune.OMEGA_MIN_DEG_S && !lastTickTh.isNaN()) {
                               // early > 0: стрелка остановилась ДО центра зоны -> нажали рано -> упреждение уменьшить
                               val early = (firePhi - lastTickTh) * fireDir
                               val errMs = early / fireOmega * 1000.0
+                              val inside = if (!lastTickE.isNaN() && abs(lastTickE) <= aHalfPx) 1 else 0
+                              val before = leadMs
+                              var applied = 0
                               if (abs(errMs) < Tune.CAL_MAX_ERR_MS) {
+                                  synchronized(stopErrs) { stopErrs.add(errMs) }
                                   calErrs[calErrN % calErrs.size] = errMs.toInt(); calErrN++
-                                  val lo = max(0, leadBase - Tune.LEAD_CAL_SPAN_MS)
-                                  val hi = min(Tune.LEAD_MAX_MS, leadBase + Tune.LEAD_CAL_SPAN_MS)
-                                  leadMs = (leadMs - errMs * Tune.CAL_GAIN).toInt().coerceIn(lo, hi)
-                                  save()
+                                  if (Tune.CAL_GAIN > 0.0) {
+                                      val g = if (calN < Tune.CAL_FIRST_N) Tune.CAL_GAIN_FIRST else Tune.CAL_GAIN
+                                      calN++
+                                      val lo = max(0, leadBase - Tune.LEAD_CAL_SPAN_MS)
+                                      val hi = min(Tune.LEAD_MAX_MS, leadBase + Tune.LEAD_CAL_SPAN_MS)
+                                      leadMs = (leadMs - errMs * g).toInt().coerceIn(lo, hi)
+                                      save()
+                                      applied = 1
+                                  }
                               }
+                              lg("STOP", "dt_ms=${f1((lastTickNs - fireNs) / 1e6)} e_px=${f1(lastTickE.toDouble())} inside=$inside " +
+                                  "th=${f1(lastTickTh.toDouble())} phi=${f1(firePhi.toDouble())} early_deg=${f1(early.toDouble())} " +
+                                  "err_ms=${f1(errMs)} lead=$before->$leadMs applied=$applied")
                           }
                       }
                   }
@@ -1115,12 +1220,15 @@ jobs:
                       val stillRunning = dtMs > Tune.MISS_AFTER_MS && (nowNs - lastTickNs) / 1e6 < 100
                       if (!zoneNow || moved) {
                           hits++
+                          lg("HIT", "n=$hits dt_ms=${f1(dtMs)}")
                           waitChange = false
                           newRound()
                       } else if (stillRunning) {
                           misses++
+                          lg("MISS", "n=$misses dt_ms=${f1(dtMs)}")
                           waitChange = false
                       } else if (dtMs > 3000) {
+                          lg("TIMEOUT", "dt_ms=${f1(dtMs)}")
                           waitChange = false; resetSweep()
                       } else return
                   }
@@ -1149,7 +1257,10 @@ jobs:
 
                   if (etaMs > Tune.COMMIT_MS) return                      // рано, ждём свежие кадры
                   if (etaMs < -halfMs * Tune.LATE_TOL_FRAC) {             // опоздали -> ждём следующий проход, лучше не нажимать криво
-                      if (!lateNoted) { skippedLate++; lateNoted = true }
+                      if (!lateNoted) {
+                          skippedLate++; lateNoted = true
+                          lg("LATE", "eta_ms=${f1(etaMs)} half_ms=${f1(halfMs)} rem_deg=${f1(remaining)} w=${f1(w.toDouble())} lead=$leadMs")
+                      }
                       return
                   }
 
@@ -1160,6 +1271,143 @@ jobs:
                   waitChange = true; lastZx = aZx; lastZy = aZy
                   fireDir = swDir; fireOmega = w; firePhi = phi
                   calibPending = true
+                  lg("FIRE", "n=$clicks w=${f1(w.toDouble())} lead=$leadMs eta_ms=${f1(etaMs)} rem_deg=${f1(remaining)} half_ms=${f1(halfMs)} " +
+                      "phi=${f1(phi.toDouble())} rho=${f1(rho.toDouble())} halfpx=${f1(aHalfPx.toDouble())} " +
+                      "tick_age_ms=${f1((fireNs - lastTickNs) / 1e6)} ticks=$tkN wall=${wallClock()}")
+                  saveSnap("fire")
+              }
+
+              // ---------- журнал попыток и снимки ----------
+              // Нужны, чтобы по записи экрана и файлам из «Загрузок» можно было разобрать каждую попытку: когда нажали,
+              // что прогнозировали, где остановилась стрелка и на сколько мс ошиблись.
+              private fun f1(v: Double): String = String.format(java.util.Locale.US, "%.1f", v)
+
+              private fun wallClock(): String =
+                  java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+
+              private fun lg(tag: String, msg: String) {
+                  val t = (System.nanoTime() - runT0Ns) / 1_000_000L
+                  synchronized(logLines) { if (logLines.size < Tune.LOG_MAX_LINES) logLines.add("$t $tag $msg") }
+              }
+
+              private fun stopStats(): String = synchronized(stopErrs) {
+                  val n = stopErrs.size
+                  if (n == 0) {
+                      "остановок стрелки не замечено"
+                  } else {
+                      var mean = 0.0
+                      var mx = 0.0
+                      for (v in stopErrs) { mean += v; if (abs(v) > mx) mx = abs(v) }
+                      mean /= n
+                      var sd = 0.0
+                      for (v in stopErrs) sd += (v - mean) * (v - mean)
+                      sd = sqrt(sd / n)
+                      "ошибка остановки, мс (+ рано, − поздно): среднее ${f1(mean)}, разброс ±${f1(sd)}, макс ${f1(mx)}, n=$n"
+                  }
+              }
+
+              private fun runSummary(): String {
+                  val ln = if (framesDist > 0) framesLine * 100 / framesDist else 0
+                  return "taps=$clicks ok=$tapOk fail=$tapFail hits=$hits misses=$misses crossings=$crossN late_skips=$skippedLate " +
+                      "lead_ms=$leadMs speed_degps=${omega.toInt()} turns=$turns line_found_pct=$ln | ${stopStats()}" +
+                      (lastErr?.let { " | last_error=$it" } ?: "")
+              }
+
+              @Suppress("DEPRECATION")
+              private fun runHeader(): String {
+                  var ver = "?"
+                  try { ver = packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) {}
+                  return "device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.SDK_INT} app=$ver screen=${W}x$H " +
+                      "area=$fx,$fy,${fw}x$fh tap=$tx,$ty tol=$tol color=#${String.format(java.util.Locale.US, "%06X", color and 0xFFFFFF)} " +
+                      "lead_start=$leadBase stride=$gS run=$runId start=$runStartWall"
+              }
+
+              private fun saveToDownloads(name: String, mime: String, writer: (java.io.OutputStream) -> Unit): String {
+                  return try {
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          val cv = ContentValues().apply {
+                              put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                              put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                              put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                          }
+                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                          if (uri == null) {
+                              "не удалось создать файл"
+                          } else {
+                              contentResolver.openOutputStream(uri)?.use { writer(it) }
+                              "Загрузки/$name"
+                          }
+                      } else {
+                          val dir = getExternalFilesDir(null) ?: filesDir
+                          val f = java.io.File(dir, name)
+                          f.outputStream().use { writer(it) }
+                          f.absolutePath
+                      }
+                  } catch (e: Exception) {
+                      "ошибка записи: $e"
+                  }
+              }
+
+              private fun writeRunLog(notify: Boolean) {
+                  if (logSaved) return
+                  logSaved = true
+                  val summary = runSummary()
+                  val header = runHeader()
+                  val body = synchronized(logLines) { logLines.joinToString("\n") }
+                  val text = "# Clicker log\n# $header\n# $summary\n" +
+                      "# строки: t_мс  событие  значения  (t_мс — от нажатия старта; wall — часы телефона)\n$body\n"
+                  val name = "Clicker_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
+                  val shortMsg = "Стоп. Нажатий $clicks, попаданий $hits, промахов $misses. " + stopStats()
+                  Thread {
+                      try { java.io.File(filesDir, "last_log.txt").writeText(text) } catch (e: Exception) {}
+                      val where = saveToDownloads(name, "text/plain") { it.write(text.toByteArray(Charsets.UTF_8)) }
+                      if (notify) toast("$shortMsg. Лог: $where")
+                  }.start()
+              }
+
+              // Снимок «что видит программа»: последний кадр рамки, на нём розовая линия стрелки и белый круг на зоне.
+              private fun saveSnap(tag: String) {
+                  if (snapCount >= Tune.SNAP_MAX || gw < 8 || gh < 8 || pxP1.size < gw * gh) return
+                  snapCount++
+                  val w = gw
+                  val h = gh
+                  val pix = pxP1.copyOf(w * h)
+                  val gx = gx0
+                  val gy = gy0
+                  val sc = gS
+                  val hasLine = System.nanoTime() - lnNs < 200_000_000L
+                  val lx = lnMx
+                  val ly = lnMy
+                  val ux = lnUx
+                  val uy = lnUy
+                  val zx = aZx.toDouble()
+                  val zy = aZy.toDouble()
+                  val hp = aHalfPx
+                  val name = "Clicker_snap_" + runId + "_" + snapCount + "_" + tag + ".png"
+                  Thread {
+                      try {
+                          val colors = IntArray(w * h) { pix[it] or (0xFF shl 24) }
+                          val small = Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
+                          val big = Bitmap.createScaledBitmap(small, w * 2, h * 2, false)
+                          val cv = Canvas(big)
+                          val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                          p.style = Paint.Style.STROKE
+                          p.strokeWidth = 2f
+                          fun mapX(x: Double): Float = ((x - gx) / sc * 2.0).toFloat()
+                          fun mapY(y: Double): Float = ((y - gy) / sc * 2.0).toFloat()
+                          if (hasLine) {
+                              p.color = Color.MAGENTA
+                              cv.drawLine(mapX(lx - ux * 600), mapY(ly - uy * 600), mapX(lx + ux * 600), mapY(ly + uy * 600), p)
+                          }
+                          p.color = Color.WHITE
+                          cv.drawCircle(mapX(zx), mapY(zy), hp / sc * 2f, p)
+                          cv.drawLine(mapX(zx) - 8f, mapY(zy), mapX(zx) + 8f, mapY(zy), p)
+                          cv.drawLine(mapX(zx), mapY(zy) - 8f, mapX(zx), mapY(zy) + 8f, p)
+                          saveToDownloads(name, "image/png") { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                      } catch (e: Exception) {
+                          lastErr = "snap: $e"
+                      }
+                  }.start()
               }
 
               // ---------- окна ----------
@@ -1594,13 +1842,8 @@ jobs:
                       aiming = false
                       applyAim()
                   } else {
-                      val ln = if (framesAll > 0) framesLine * 100 / framesAll else 0
-                      val ce = if (calErrN == 0) "нет данных" else (0 until min(calErrN, calErrs.size)).joinToString(" ") { calErrs[it].toString() }
-                      val er = lastErr
-                      toast("Стоп. Нажатий: $clicks (ок $tapOk, отказ $tapFail), попаданий: $hits, промахов: $misses, " +
-                          "пропущено «поздно»: $skippedLate, упреждение: $leadMs мс, скорость стрелки: ${omega.toInt()} °/с, " +
-                          "разворотов: $turns, линия стрелки найдена в $ln% кадров. " +
-                          "Ошибка по остановке стрелки, мс (+ рано, − поздно): $ce" + (if (er != null) ". Сбой: $er" else ""))
+                      lg("STOPRUN", "")
+                      writeRunLog(true)
                   }
               }
 
@@ -1613,6 +1856,7 @@ jobs:
 
               override fun onDestroy() {
                   alive = false; running = false
+                  if (!logSaved) { lg("DESTROY", ""); writeRunLog(false) }
                   ui.removeCallbacksAndMessages(null)
                   if (::hudRoot.isInitialized) save()
                   closePipette()
