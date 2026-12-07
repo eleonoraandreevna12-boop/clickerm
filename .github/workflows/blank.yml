@@ -1,4 +1,4 @@
- name: Build APK
+name: Build APK
 on:
   workflow_dispatch:
   push:
@@ -187,11 +187,11 @@ jobs:
                        "   💧 цвет зоны: коснись зоны (берётся среднее по 3×3 пикселям);\n" +
                        "   🎯 рамка слежения: зелёная точка двигает рамку, белая меняет размер, оранжевая — куда нажимать.\n" +
                        "• Цвет стрелки выбирать не нужно: стрелка ищется по движению внутри рамки.\n" +
-                       "• Рамка должна охватывать зону и дугу вокруг неё примерно на ±45°. Кружок-меню в рамку лучше не ставить.\n" +
+                       "• Рамка должна охватывать ВЕСЬ манометр: дугу и стрелку целиком. Тогда программа сама находит ось качания стрелки (около 0,5 с после появления манометра). Кружок-меню в рамку лучше не ставить.\n" +
+                       "• Оранжевую точку поставь на кнопку, которой в игре останавливают стрелку (большая круглая кнопка с рукой).\n" +
                        "• Лампочки внизу кружка: слева — стрелка найдена, справа — зона найдена. " +
                        "Кружок вспыхивает зелёным, когда стрелка касается зоны, и белым при нажатии. Они работают и до старта.\n" +
-                       "• Первое касание после смены зоны программа использует, чтобы запомнить, где зона; жмёт со следующего прохода.\n" +
-                       "• Закрыть программу — кнопка «Закрыть» в шторке уведомлений.\n\n" +
+                                    "• Закрыть программу — кнопка «Закрыть» в шторке уведомлений.\n\n" +
                        "ЖУРНАЛ ДЛЯ РАЗБОРА. После каждой остановки в «Загрузки» (Downloads) сохраняются:\n" +
                        "   Clicker_….txt — журнал: каждое нажатие, где остановилась стрелка, ошибка в мс;\n" +
                        "   Clicker_snap_….png — что видела программа (до 8 снимков за запуск).\n" +
@@ -339,7 +339,12 @@ jobs:
               const val OMEGA_EMA = 0.35          // как быстро скорость подстраивается (0.1 плавно ... 0.6 резко)
               const val OMEGA_OUTLIER = 0.4       // измерение, отличающееся от прежней скорости больше чем на 40%, пропускаем
               const val OMEGA_MIN_DEG_S = 30f
-              const val PHI_JUMP_DEG = 5f         // направление на зону изменилось больше -> считаем, что зона новая
+              const val PIVOT_GATE_PX = 5.0       // линия стрелки должна проходить от оси качания не дальше, чем на столько px
+              const val PIVOT_MIN_LINES = 14      // сколько линий собрать, чтобы искать ось качания
+              const val PIVOT_MIN_SPREAD_DEG = 40.0 // на какой угол должна качнуться стрелка за это время
+              const val PIVOT_LOST_REJECTS = 10   // столько кадров подряд линия мимо оси = картинка изменилась, ось ищем заново
+              const val TICK_GATE_DEG = 3.5f      // шаг стрелки дальше этого от прямой траектории считается ложным
+              const val MAX_CANDS = 8             // сколько кандидатов-линий рассматривать за кадр
               const val STALE_MS = 100            // линии стрелки не было дольше -> не жмём
 
               // --- время нажатия ---
@@ -438,17 +443,34 @@ jobs:
               private var aZy = 0f
               private var zLim = 0f
               private var aHaveE = false
-              private var aE = 0f           // расстояние от центра зоны до линии стрелки со знаком, px
-              private var aTh = 0f          // угол линии стрелки, градусы (0 = вверх, + = вправо)
-              private var aHalfPx = 8f      // полуширина зоны поперёк стрелки, px
-              private var prevUx = 0.0      // направление линии в прошлом кадре: держим знак постоянным
-              private var prevUy = -1.0
+              private var aRel = 0f         // угол стрелки относительно направления «ось -> центр зоны», градусы; 0 = стрелка точно на зоне
+              private var aHalfDeg = 8f     // полуширина зоны, градусы
+
+              // ось качания стрелки: все линии стрелки проходят через неё. Находится сама за первые ~0,5 с качания.
+              private var pivOk = false
+              private var pivX = 0.0
+              private var pivY = 0.0
+              private var pivRej = 0
+              private var plN = 0
+              private val plMx = DoubleArray(80)
+              private val plMy = DoubleArray(80)
+              private val plUx = DoubleArray(80)
+              private val plUy = DoubleArray(80)
+              private val candMx = DoubleArray(Tune.MAX_CANDS)
+              private val candMy = DoubleArray(Tune.MAX_CANDS)
+              private val candUx = DoubleArray(Tune.MAX_CANDS)
+              private val candUy = DoubleArray(Tune.MAX_CANDS)
+              private val candLen = DoubleArray(Tune.MAX_CANDS)
+              private var fMx = 0.0
+              private var fMy = 0.0
+              private var fUx = 0.0
+              private var fUy = -1.0
+              private var tickRej = 0
 
               // ---- траектория ----
               private var prevZx = -1f
               private var prevZy = -1f
               private var lastTh = Float.NaN
-              private var lastE = Float.NaN
               private var lastTickTh = Float.NaN
               private var lastTickNs = 0L
               private var swDir = 0         // +1 / -1: куда растёт угол, 0 пока неизвестно
@@ -459,10 +481,6 @@ jobs:
               private var omegaN = 0
               private var omegaRej = 0
               private var omegaPrior = 0f   // догадка о скорости на новом уровне
-              private var phi = 0f          // направление на зону (угол стрелки в момент касания), градусы
-              private var phiOk = false
-              private var rho = 0f          // расстояние от оси качания до зоны, px на радиан
-              private var rhoOk = false
               private var turns = 0
               private var lateNoted = false
               private var lampN = false
@@ -479,12 +497,10 @@ jobs:
               private var blockUntilNs = 0L
               private var fireDir = 0
               private var fireOmega = 0f
-              private var firePhi = 0f
               private var leadBase = 80
               private val calErrs = IntArray(6)
               private var calErrN = 0
               private var calN = 0
-              private var lastTickE = Float.NaN
               private var aDistinct = false
               @Volatile private var framesDist = 0
 
@@ -654,7 +670,7 @@ jobs:
                       clampAll()
                       hudX = if (hudX + bubbleSize() / 2 < W / 2) 0 else W - bubbleSize()
                       relayoutAll()
-                      histN = 0; resetSweep(); phiOk = false
+                      histN = 0; resetSweep(); pivOk = false; plN = 0
                   }
               }
 
@@ -857,8 +873,11 @@ jobs:
 
               // [ЗРЕНИЕ] Из точек движения достаём линию стрелки.
               // 1) Широкие пятна (рука-подсказка, вспышки) вырезаются: «ядро» = точка, вокруг которой всё движется.
-              // 2) Оставшиеся точки склеиваются в куски; берётся самый длинный тонкий кусок — это стрелка.
-              // 3) По нему считаются e (расстояние от центра зоны до линии, со знаком) и угол th.
+              // 2) Оставшиеся точки склеиваются в куски; каждый длинный тонкий кусок — кандидат в стрелку.
+              // 3) Пока ось качания неизвестна, берётся самый длинный кандидат и копится для поиска оси.
+              //    Когда ось найдена, стрелкой считается только кандидат, линия которого проходит через ось:
+              //    так отсеиваются ложные линии (тень стрелки в записи, рука-подсказка, листва).
+              // 4) Угол стрелки считается ОТНОСИТЕЛЬНО направления «ось -> центр зоны»: 0 = стрелка точно на зоне.
               private fun analyzeNeedle(nn: Int) {
                   val w = gw
                   val h = gh
@@ -903,14 +922,12 @@ jobs:
                   }
                   if (tn < Tune.NEEDLE_MIN_PTS) return
 
-                  // куски (связные компоненты)
+                  // куски (связные компоненты); каждый подходящий — кандидат
                   for (k in 0 until tn) labG[tnIdx[k]] = k + 1
                   java.util.Arrays.fill(compId, 0, tn, -1)
                   var ordN = 0
                   var nComp = 0
-                  var bestLen = 0.0
-                  var bestStart = -1
-                  var bestCnt = 0
+                  var nCand = 0
                   val lr = Tune.LINK_R
                   for (s0 in 0 until tn) {
                       if (compId[s0] >= 0) continue
@@ -936,7 +953,7 @@ jobs:
                           }
                       }
                       val cnt = ordN - start
-                      if (cnt >= Tune.NEEDLE_MIN_PTS) {
+                      if (cnt >= Tune.NEEDLE_MIN_PTS && nCand < Tune.MAX_CANDS) {
                           var mx = 0.0; var my = 0.0
                           for (q in start until ordN) { val p = order[q]; mx += tnx[p]; my += tny[p] }
                           mx /= cnt; my /= cnt
@@ -953,30 +970,89 @@ jobs:
                           val l1 = half + rr
                           val l2 = max(half - rr, 1e-3)
                           val len = sqrt(12.0 * l1)
-                          if (l1 / l2 >= Tune.NEEDLE_MIN_ELONG && len >= Tune.NEEDLE_MIN_LEN_SAMPLES * gS && len > bestLen) {
-                              bestLen = len; bestStart = start; bestCnt = cnt
+                          if (l1 / l2 >= Tune.NEEDLE_MIN_ELONG && len >= Tune.NEEDLE_MIN_LEN_SAMPLES * gS) {
+                              if (fitComp(start, cnt)) {
+                                  candMx[nCand] = fMx; candMy[nCand] = fMy; candUx[nCand] = fUx; candUy[nCand] = fUy; candLen[nCand] = len
+                                  nCand++
+                              }
                           }
                       }
                       nComp++
                   }
                   for (k in 0 until tn) labG[tnIdx[k]] = 0
-                  if (bestStart < 0) return
+                  if (nCand == 0) return
 
-                  // линия по лучшему куску: два прохода, второй без выбросов
+                  if (!pivOk) {
+                      // ось ещё не известна: копим линии самых длинных кандидатов
+                      var li = 0
+                      for (c in 1 until nCand) if (candLen[c] > candLen[li]) li = c
+                      pivotLearn(candMx[li], candMy[li], candUx[li], candUy[li])
+                      return
+                  }
+                  // ось известна: стрелка — самый длинный кандидат, линия которого проходит через ось
+                  var bi = -1
+                  var bl = 0.0
+                  for (c in 0 until nCand) {
+                      val dist = abs((pivX - candMx[c]) * (-candUy[c]) + (pivY - candMy[c]) * candUx[c])
+                      if (dist > Tune.PIVOT_GATE_PX) continue
+                      if (candLen[c] > bl) { bl = candLen[c]; bi = c }
+                  }
+                  if (bi < 0) {
+                      pivRej++
+                      if (pivRej >= Tune.PIVOT_LOST_REJECTS) { pivOk = false; plN = 0; pivRej = 0 }
+                      return
+                  }
+                  pivRej = 0
+
+                  // направление линии: от оси наружу (по оси знак определён однозначно, «перевёрнутых» линий не бывает)
+                  val lx = candMx[bi]
+                  val ly = candMy[bi]
+                  var ux = candUx[bi]
+                  var uy = candUy[bi]
+                  if (ux * (lx - pivX) + uy * (ly - pivY) < 0.0) { ux = -ux; uy = -uy }
+                  val th = Math.toDegrees(atan2(ux, -uy))
+                  val phi = Math.toDegrees(atan2(aZx - pivX, -(aZy - pivY)))
+                  var rel = th - phi
+                  while (rel > 180.0) rel -= 360.0
+                  while (rel <= -180.0) rel += 360.0
+                  aRel = rel.toFloat()
+
+                  // полуширина зоны в градусах: угловой размах точек зоны вокруг оси
+                  var amin = 1e9
+                  var amax = -1e9
+                  val stp = max(1, aZn / 400)
+                  var zi = 0
+                  while (zi < aZn) {
+                      if (hypot(zxs[zi] - aZx, zys[zi] - aZy) <= zLim) {
+                          var a = Math.toDegrees(atan2(zxs[zi] - pivX, -(zys[zi] - pivY))) - phi
+                          while (a > 180.0) a -= 360.0
+                          while (a <= -180.0) a += 360.0
+                          if (a < amin) amin = a
+                          if (a > amax) amax = a
+                      }
+                      zi += stp
+                  }
+                  if (amax > amin) aHalfDeg = ((amax - amin) / 2.0).toFloat().coerceIn(1f, 40f)
+                  lnMx = lx; lnMy = ly; lnUx = ux; lnUy = uy; lnNs = System.nanoTime()
+                  aHaveE = true
+              }
+
+              // Линия по куску точек: два прохода, второй без выбросов. Результат — в fMx, fMy, fUx, fUy.
+              private fun fitComp(start: Int, cnt: Int): Boolean {
                   val lim = max(3.0, 0.012 * min(fw, fh)) + gS * 0.5
-                  var mx = 0.0; var my = 0.0; var ux = 0.0; var uy = -1.0; var kept = bestCnt
+                  var mx = 0.0; var my = 0.0; var ux = 0.0; var uy = -1.0; var kept = cnt
                   for (pass in 0..1) {
                       var sx = 0.0; var sy = 0.0; var c = 0
-                      for (q in bestStart until bestStart + bestCnt) {
+                      for (q in start until start + cnt) {
                           val p = order[q]
                           if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
                           sx += tnx[p]; sy += tny[p]; c++
                       }
-                      if (c < Tune.NEEDLE_MIN_PTS) return
+                      if (c < Tune.NEEDLE_MIN_PTS) return false
                       val m2x = sx / c
                       val m2y = sy / c
                       var sxx = 0.0; var sxy = 0.0; var syy = 0.0
-                      for (q in bestStart until bestStart + bestCnt) {
+                      for (q in start until start + cnt) {
                           val p = order[q]
                           if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
                           val ex = tnx[p] - m2x
@@ -986,32 +1062,80 @@ jobs:
                       val a = 0.5 * atan2(2.0 * sxy, sxx - syy)
                       mx = m2x; my = m2y; ux = cos(a); uy = sin(a); kept = c
                   }
-                  if (kept < bestCnt * 0.8) return
+                  if (kept < cnt * 0.8) return false
+                  fMx = mx; fMy = my; fUx = ux; fUy = uy
+                  return true
+              }
 
-                  // знак направления держим постоянным (иначе e и угол «прыгали» бы)
-                  if (ux * prevUx + uy * prevUy < 0.0) { ux = -ux; uy = -uy }
-                  prevUx = ux; prevUy = uy
-                  val nx = -uy
-                  val ny = ux
-                  aE = ((aZx - mx) * nx + (aZy - my) * ny).toFloat()
-                  aTh = Math.toDegrees(atan2(ux, -uy)).toFloat()
-
-                  // полуширина зоны поперёк стрелки: нужна, чтобы знать, сколько мс можно ошибиться
-                  var pmin = 1e9; var pmax = -1e9
-                  for (i in 0 until aZn) {
-                      if (hypot(zxs[i] - aZx, zys[i] - aZy) > zLim) continue
-                      val p = (zxs[i] - aZx) * nx + (zys[i] - aZy) * ny
-                      if (p < pmin) pmin = p
-                      if (p > pmax) pmax = p
+              // [ОСЬ КАЧАНИЯ] Все положения стрелки — это прямые, пересекающиеся в одной точке (оси). Копим линии и, когда стрелка
+              // качнулась достаточно, находим эту точку методом наименьших квадратов, отбрасывая линии-выбросы.
+              private fun pivotLearn(mx: Double, my: Double, ux: Double, uy: Double) {
+                  if (plN == plMx.size) {
+                      for (i in 1 until plN) { plMx[i - 1] = plMx[i]; plMy[i - 1] = plMy[i]; plUx[i - 1] = plUx[i]; plUy[i - 1] = plUy[i] }
+                      plN--
                   }
-                  if (pmax > pmin) aHalfPx = ((pmax - pmin) / 2.0).toFloat().coerceIn(2f, max(4f, min(fw, fh) * 0.2f))
-                  lnMx = mx; lnMy = my; lnUx = ux; lnUy = uy; lnNs = System.nanoTime()
-                  aHaveE = true
+                  plMx[plN] = mx; plMy[plN] = my; plUx[plN] = ux; plUy[plN] = uy; plN++
+                  if (plN < Tune.PIVOT_MIN_LINES || plN % 5 != 0) return
+
+                  // разброс направлений линий (по модулю 180°): ось можно найти, только когда стрелка уже заметно качнулась
+                  val ang = DoubleArray(plN)
+                  for (i in 0 until plN) {
+                      var a = Math.toDegrees(atan2(plUy[i], plUx[i]))
+                      if (a < 0.0) a += 180.0
+                      if (a >= 180.0) a -= 180.0
+                      ang[i] = a
+                  }
+                  ang.sort()
+                  var maxGap = ang[0] + 180.0 - ang[plN - 1]
+                  for (i in 1 until plN) maxGap = max(maxGap, ang[i] - ang[i - 1])
+                  if (180.0 - maxGap < Tune.PIVOT_MIN_SPREAD_DEG) return
+
+                  val keep = BooleanArray(plN) { true }
+                  val res = DoubleArray(plN)
+                  var cnt = plN
+                  var px = 0.0
+                  var py = 0.0
+                  for (iter in 0 until 4) {
+                      var sxx = 0.0; var sxy = 0.0; var syy = 0.0; var bpx = 0.0; var bpy = 0.0
+                      for (i in 0 until plN) {
+                          if (!keep[i]) continue
+                          val nx = -plUy[i]
+                          val ny = plUx[i]
+                          val b = nx * plMx[i] + ny * plMy[i]
+                          sxx += nx * nx; sxy += nx * ny; syy += ny * ny; bpx += nx * b; bpy += ny * b
+                      }
+                      val det = sxx * syy - sxy * sxy
+                      if (det < 1e-6 * cnt * cnt) return
+                      px = (syy * bpx - sxy * bpy) / det
+                      py = (sxx * bpy - sxy * bpx) / det
+                      for (i in 0 until plN) res[i] = abs((-plUy[i]) * (px - plMx[i]) + plUx[i] * (py - plMy[i]))
+                      if (iter == 3) break
+                      val tmp = DoubleArray(cnt)
+                      var q = 0
+                      for (i in 0 until plN) if (keep[i]) { tmp[q] = res[i]; q++ }
+                      tmp.sort()
+                      val lim = max(2.5, 2.0 * tmp[cnt / 2])
+                      var nc = 0
+                      for (i in 0 until plN) {
+                          if (keep[i] && res[i] > lim) keep[i] = false
+                          if (keep[i]) nc++
+                      }
+                      if (nc < 12) return
+                      cnt = nc
+                  }
+                  val fin = DoubleArray(cnt)
+                  var q2 = 0
+                  for (i in 0 until plN) if (keep[i]) { fin[q2] = res[i]; q2++ }
+                  fin.sort()
+                  if (cnt >= 12 && fin[cnt / 2] <= 3.0) {
+                      pivX = px; pivY = py; pivOk = true; plN = 0; pivRej = 0
+                      if (running) lg("PIVOT", "x=${f1(px)} y=${f1(py)} lines=$cnt res_med=${f1(fin[cnt / 2])}")
+                  }
               }
 
               // [ТРАЕКТОРИЯ] Забываем текущий проход стрелки (после прыжка, нового раунда или пропажи стрелки).
               private fun resetSweep() {
-                  tkN = 0; swDir = 0; lastTh = Float.NaN; lastE = Float.NaN; lateNoted = false
+                  tkN = 0; swDir = 0; lastTh = Float.NaN; lateNoted = false; tickRej = 0
               }
 
               // Новый раунд (попали): стрелка ускорилась. Находим, какая это скорость из пяти, и ждём следующую.
@@ -1027,7 +1151,6 @@ jobs:
                       else if (c > 0f) c * 1.15f else 0f
                   if (running) lg("ROUND", "from_w=${f1(c.toDouble())} level=${li + 1} prior=${f1(omegaPrior.toDouble())}")
                   omega = 0f; omegaN = 0; omegaRej = 0
-                  phiOk = false
                   resetSweep()
               }
 
@@ -1053,49 +1176,54 @@ jobs:
               }
 
               // [ТРАЕКТОРИЯ + РАЗВОРОТ + СКОРОСТЬ + КАСАНИЕ]
-              // Вызывается для каждой найденной линии стрелки. Новый «шаг» стрелки:
-              //  - знак изменения угла поменялся -> РАЗВОРОТ: старая траектория забыта, скорость и направление на зону сохранены
+              // Вызывается для каждой найденной линии стрелки; rel — угол стрелки относительно зоны (0 = на зоне).
               //  - стрелки не было видно дольше GAP_RESET_MS или угол прыгнул -> новый проход
-              //  - e сменило знак между двумя шагами -> КАСАНИЕ: вспышка, и по углу в этот миг запоминаем направление на зону
+              //  - шаг не лежит на прямой, предсказанной по прошлым шагам (ложная линия) -> пропускаем; три таких подряд -> новый проход
+              //  - знак изменения угла поменялся -> РАЗВОРОТ: старая траектория забыта, скорость сохранена
+              //  - rel сменил знак между двумя шагами -> КАСАНИЕ стрелки и зоны (вспышка)
               //  - иначе точка добавляется в проход и пересчитывается скорость (наклон угла по времени)
-              private fun trackTick(frameNs: Long, e: Float, th: Float, nowNs: Long) {
+              private fun trackTick(frameNs: Long, rel: Float, nowNs: Long) {
                   if (!lastTh.isNaN() && (nowNs - lastTickNs) / 1e6 > Tune.GAP_RESET_MS) resetSweep()
                   if (!lastTh.isNaN()) {
-                      val d = th - lastTh
+                      val d = rel - lastTh
                       if (abs(d) < Tune.DUP_DEG) return
                       if (abs(d) > Tune.JUMP_DEG) {
                           resetSweep()
                       } else {
                           val dir = if (d > 0f) 1 else -1
-                          if (swDir != 0 && dir != swDir) { tkN = 0; turns++; lateNoted = false }
-                          swDir = dir
-                          if (!lastE.isNaN() && lastE * e <= 0f) {
-                              val f = if (e != lastE) (0f - lastE) / (e - lastE) else 0.5f
-                              val pobs = lastTh + (th - lastTh) * f
-                              if (!phiOk || abs(pobs - phi) > Tune.PHI_JUMP_DEG) phi = pobs else phi += 0.5f * (pobs - phi)
-                              phiOk = true
-                              val dTh = Math.toRadians((th - lastTh).toDouble())
-                              if (dTh != 0.0) {
-                                  val robs = abs((e - lastE) / dTh).toFloat()
-                                  rho = if (!rhoOk) robs else rho + 0.3f * (robs - rho)
-                                  rhoOk = true
+                          var accept = true
+                          if (omegaN > 0 && swDir == dir && tkN >= 2) {
+                              val pred = tkA[tkN - 1] + swDir * omega * ((frameNs - tkT[tkN - 1]) / 1e9f)
+                              if (abs(rel - pred) > Tune.TICK_GATE_DEG) {
+                                  tickRej++
+                                  if (tickRej < 3) return
+                                  resetSweep()
+                                  accept = false
+                              } else {
+                                  tickRej = 0
                               }
-                              touchNow(nowNs)
-                              if (running) {
-                                  crossN++
-                                  lg("CROSS", "w=${f1(omega.toDouble())} th=${f1(th.toDouble())} phi=${f1(phi.toDouble())} rho=${f1(rho.toDouble())} dir=$swDir " +
-                                      "ready=${if (omegaN > 0 || omegaPrior > 0f) 1 else 0} blocked=${if (nowNs < blockUntilNs) 1 else 0}")
+                          }
+                          if (accept) {
+                              if (swDir != 0 && dir != swDir) { tkN = 0; turns++; lateNoted = false }
+                              swDir = dir
+                              if (lastTh * rel <= 0f) {
+                                  touchNow(nowNs)
+                                  if (running) {
+                                      crossN++
+                                      lg("CROSS", "w=${f1(omega.toDouble())} rel=${f1(rel.toDouble())} dir=$swDir " +
+                                          "ready=${if (omegaN > 0 || omegaPrior > 0f) 1 else 0} blocked=${if (nowNs < blockUntilNs) 1 else 0}")
+                                  }
                               }
                           }
                       }
                   }
-                  if (abs(e) <= aHalfPx) touchNow(nowNs)
-                  lastTh = th; lastE = e; lastTickNs = nowNs; lastTickTh = th; lastTickE = e
+                  if (abs(rel) <= aHalfDeg) touchNow(nowNs)
+                  lastTh = rel; lastTickNs = nowNs; lastTickTh = rel
                   if (tkN == tkT.size) {
                       for (i in 1 until tkT.size) { tkT[i - 1] = tkT[i]; tkA[i - 1] = tkA[i] }
                       tkN--
                   }
-                  tkT[tkN] = frameNs; tkA[tkN] = th; tkN++
+                  tkT[tkN] = frameNs; tkA[tkN] = rel; tkN++
 
                   if (tkN >= Tune.REGRESS_MIN_TICKS) {
                       val k = min(tkN, 6)
@@ -1146,7 +1274,7 @@ jobs:
 
                   // зона прыгнула или пропала -> новый раунд: старая траектория и направление на зону не нужны
                   if (zoneNow && prevZx >= 0f && hypot(aZx - prevZx, aZy - prevZy) > 30f) {
-                      resetSweep(); phiOk = false
+                      resetSweep()
                       if (running) lg("ZONE", "moved x=${aZx.toInt()} y=${aZy.toInt()}")
                   }
                   if (zoneNow) {
@@ -1154,16 +1282,16 @@ jobs:
                       prevZx = aZx; prevZy = aZy
                   } else {
                       if (prevZx >= 0f && running) lg("ZONE", "lost")
-                      prevZx = -1f; resetSweep(); phiOk = false
+                      prevZx = -1f; resetSweep()
                   }
 
                   framesAll++
                   if (aDistinct) { framesDist++; winDist++ }
                   val haveE = aHaveE
-                  if (haveE) { framesLine++; winLine++; lastLineNs = nowNs; trackTick(frameNs, aE, aTh, nowNs) }
+                  if (haveE) { framesLine++; winLine++; lastLineNs = nowNs; trackTick(frameNs, aRel, nowNs) }
                   if (haveE && running && !snapLineDone) { snapLineDone = true; saveSnap("line") }
                   if (running && nowNs - lastStatNs > Tune.STAT_EVERY_MS * 1_000_000L) {
-                      if (lastStatNs != 0L) lg("STAT", "distinct=$winDist lines=$winLine zone=${if (zoneNow) 1 else 0} w=${f1(omega.toDouble())} phi_ok=${if (phiOk) 1 else 0} lead=$leadMs")
+                      if (lastStatNs != 0L) lg("STAT", "distinct=$winDist lines=$winLine zone=${if (zoneNow) 1 else 0} w=${f1(omega.toDouble())} piv=${if (pivOk) 1 else 0} lead=$leadMs")
                       lastStatNs = nowNs; winDist = 0; winLine = 0
                   }
 
@@ -1188,9 +1316,9 @@ jobs:
                           calibPending = false
                           if (fireOmega >= Tune.OMEGA_MIN_DEG_S && !lastTickTh.isNaN()) {
                               // early > 0: стрелка остановилась ДО центра зоны -> нажали рано -> упреждение уменьшить
-                              val early = (firePhi - lastTickTh) * fireDir
+                              val early = -lastTickTh * fireDir
                               val errMs = early / fireOmega * 1000.0
-                              val inside = if (!lastTickE.isNaN() && abs(lastTickE) <= aHalfPx) 1 else 0
+                              val inside = if (abs(lastTickTh) <= aHalfDeg) 1 else 0
                               val before = leadMs
                               var applied = 0
                               if (abs(errMs) < Tune.CAL_MAX_ERR_MS) {
@@ -1206,8 +1334,8 @@ jobs:
                                       applied = 1
                                   }
                               }
-                              lg("STOP", "dt_ms=${f1((lastTickNs - fireNs) / 1e6)} e_px=${f1(lastTickE.toDouble())} inside=$inside " +
-                                  "th=${f1(lastTickTh.toDouble())} phi=${f1(firePhi.toDouble())} early_deg=${f1(early.toDouble())} " +
+                              lg("STOP", "dt_ms=${f1((lastTickNs - fireNs) / 1e6)} rel=${f1(lastTickTh.toDouble())} inside=$inside " +
+                                  "half_deg=${f1(aHalfDeg.toDouble())} early_deg=${f1(early.toDouble())} " +
                                   "err_ms=${f1(errMs)} lead=$before->$leadMs applied=$applied")
                           }
                       }
@@ -1234,26 +1362,31 @@ jobs:
                   }
                   if (nowNs < blockUntilNs) return
 
-                  // [ПРОГНОЗ] нужны: направление на зону (запомнено при касании), скорость, пара шагов после разворота
-                  if (!phiOk || !rhoOk || swDir == 0 || tkN < Tune.SWEEP_MIN_TICKS) return
+                  // [ПРОГНОЗ] нужны: ось качания, скорость, пара шагов после разворота
+                  if (!pivOk || swDir == 0 || tkN < Tune.SWEEP_MIN_TICKS) return
                   if ((nowNs - lastTickNs) / 1e6 > Tune.STALE_MS) return
                   val w = currentOmega()
                   if (w < Tune.OMEGA_MIN_DEG_S) return
 
-                  // угол стрелки в момент последнего шага: усредняем шаги прохода, сдвинутые вперёд по скорости
+                  // угол стрелки в момент последнего шага: каждый шаг сдвигаем вперёд по скорости и берём СЕРЕДИНУ (медиану),
+                  // поэтому одна неточная линия результат не портит
                   val k = min(tkN, 6)
                   val tL = tkT[tkN - 1]
-                  var thHat = 0.0
-                  for (i in tkN - k until tkN) thHat += tkA[i] + swDir * w * ((tL - tkT[i]) / 1e9)
-                  thHat /= k
+                  val vals = DoubleArray(k)
+                  for (j in 0 until k) {
+                      val i = tkN - k + j
+                      vals[j] = tkA[i] + swDir * w * ((tL - tkT[i]) / 1e9)
+                  }
+                  vals.sort()
+                  val thHat = if (k % 2 == 1) vals[k / 2] else 0.5 * (vals[k / 2 - 1] + vals[k / 2])
 
                   // сколько градусов осталось до зоны (меньше нуля = стрелка уже проехала)
-                  val remaining = (phi - thHat) * swDir
+                  val remaining = -thHat * swDir
                   if (remaining < 0.0) { lateNoted = false; return }
                   val tCross = tL + (remaining / w * 1e9).toLong()
                   val tFire = tCross - leadMs * 1_000_000L
                   val etaMs = (tFire - nowNs) / 1e6
-                  val halfMs = min(Math.toDegrees(aHalfPx / rho.toDouble()) / w * 1000.0, Tune.LATE_CAP_MS)
+                  val halfMs = min(aHalfDeg / w * 1000.0, Tune.LATE_CAP_MS)
 
                   if (etaMs > Tune.COMMIT_MS) return                      // рано, ждём свежие кадры
                   if (etaMs < -halfMs * Tune.LATE_TOL_FRAC) {             // опоздали -> ждём следующий проход, лучше не нажимать криво
@@ -1269,11 +1402,10 @@ jobs:
                   fireNs = System.nanoTime()
                   blockUntilNs = fireNs + Tune.REARM_MS * 1_000_000L
                   waitChange = true; lastZx = aZx; lastZy = aZy
-                  fireDir = swDir; fireOmega = w; firePhi = phi
+                  fireDir = swDir; fireOmega = w
                   calibPending = true
                   lg("FIRE", "n=$clicks w=${f1(w.toDouble())} lead=$leadMs eta_ms=${f1(etaMs)} rem_deg=${f1(remaining)} half_ms=${f1(halfMs)} " +
-                      "phi=${f1(phi.toDouble())} rho=${f1(rho.toDouble())} halfpx=${f1(aHalfPx.toDouble())} " +
-                      "tick_age_ms=${f1((fireNs - lastTickNs) / 1e6)} ticks=$tkN wall=${wallClock()}")
+                      "half_deg=${f1(aHalfDeg.toDouble())} tick_age_ms=${f1((fireNs - lastTickNs) / 1e6)} ticks=$tkN wall=${wallClock()}")
                   saveSnap("fire")
               }
 
@@ -1319,7 +1451,7 @@ jobs:
                   try { ver = packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) {}
                   return "device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.SDK_INT} app=$ver screen=${W}x$H " +
                       "area=$fx,$fy,${fw}x$fh tap=$tx,$ty tol=$tol color=#${String.format(java.util.Locale.US, "%06X", color and 0xFFFFFF)} " +
-                      "lead_start=$leadBase stride=$gS run=$runId start=$runStartWall"
+                      "lead_start=$leadBase stride=$gS piv=${if (pivOk) "${pivX.toInt()},${pivY.toInt()}" else "none"} run=$runId start=$runStartWall"
               }
 
               private fun saveToDownloads(name: String, mime: String, writer: (java.io.OutputStream) -> Unit): String {
@@ -1365,7 +1497,8 @@ jobs:
                   }.start()
               }
 
-              // Снимок «что видит программа»: последний кадр рамки, на нём розовая линия стрелки и белый круг на зоне.
+              // Снимок «что видит программа»: последний кадр рамки; розовая линия — найденная стрелка, голубой крест — ось качания,
+              // белая линия — направление «ось -> зона», белый крест — центр зоны.
               private fun saveSnap(tag: String) {
                   if (snapCount >= Tune.SNAP_MAX || gw < 8 || gh < 8 || pxP1.size < gw * gh) return
                   snapCount++
@@ -1382,7 +1515,9 @@ jobs:
                   val uy = lnUy
                   val zx = aZx.toDouble()
                   val zy = aZy.toDouble()
-                  val hp = aHalfPx
+                  val pvOk = pivOk
+                  val pvx = pivX
+                  val pvy = pivY
                   val name = "Clicker_snap_" + runId + "_" + snapCount + "_" + tag + ".png"
                   Thread {
                       try {
@@ -1399,8 +1534,14 @@ jobs:
                               p.color = Color.MAGENTA
                               cv.drawLine(mapX(lx - ux * 600), mapY(ly - uy * 600), mapX(lx + ux * 600), mapY(ly + uy * 600), p)
                           }
+                          if (pvOk) {
+                              p.color = Color.CYAN
+                              cv.drawLine(mapX(pvx) - 10f, mapY(pvy), mapX(pvx) + 10f, mapY(pvy), p)
+                              cv.drawLine(mapX(pvx), mapY(pvy) - 10f, mapX(pvx), mapY(pvy) + 10f, p)
+                              p.color = Color.WHITE
+                              cv.drawLine(mapX(pvx), mapY(pvy), mapX(zx), mapY(zy), p)
+                          }
                           p.color = Color.WHITE
-                          cv.drawCircle(mapX(zx), mapY(zy), hp / sc * 2f, p)
                           cv.drawLine(mapX(zx) - 8f, mapY(zy), mapX(zx) + 8f, mapY(zy), p)
                           cv.drawLine(mapX(zx), mapY(zy) - 8f, mapX(zx), mapY(zy) + 8f, p)
                           saveToDownloads(name, "image/png") { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
