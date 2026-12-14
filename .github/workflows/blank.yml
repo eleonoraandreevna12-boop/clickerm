@@ -6,7 +6,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -31,7 +30,7 @@ jobs:
                   targetSdk = 34
                   // номер сборки растёт сам: новую версию можно ставить ПОВЕРХ старой, без удаления
                   versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-                  versionName = "3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+                  versionName = "2." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
               }
               // Постоянный ключ подписи: у всех сборок одна и та же подпись, поэтому Android принимает обновление поверх установленного
               signingConfigs {
@@ -62,6 +61,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
               <application android:label="Кликер" android:theme="@android:style/Theme.Material.Light">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -69,8 +69,10 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+
                   <service android:name=".OverlayService" android:exported="false"
                       android:foregroundServiceType="mediaProjection"/>
+
                   <service android:name=".ClickerAccessibility" android:exported="true"
                       android:label="Кликер"
                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -86,6 +88,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/triggerclicker
           cat > app/src/main/java/com/example/triggerclicker/ClickerAccessibility.kt <<'EOF_TC'
           package com.example.triggerclicker
+
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
           import android.content.Intent
@@ -93,15 +96,19 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.view.accessibility.AccessibilityEvent
+
           class ClickerAccessibility : AccessibilityService() {
               companion object {
                   @Volatile var inst: ClickerAccessibility? = null
               }
+
               private val h = Handler(Looper.getMainLooper())
+
               override fun onServiceConnected() { inst = this }
               override fun onUnbind(intent: Intent?): Boolean { inst = null; return super.onUnbind(intent) }
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
               override fun onInterrupt() {}
+
               // onResult(успех, сколько мс заняла отправка команды, сколько мс прошло до конца жеста)
               fun tap(x: Float, y: Float, onResult: (Boolean, Double, Double) -> Unit) {
                   val t0 = System.nanoTime()
@@ -127,8 +134,10 @@ jobs:
               }
           }
           EOF_TC
+          mkdir -p app/src/main/java/com/example/triggerclicker
           cat > app/src/main/java/com/example/triggerclicker/MainActivity.kt <<'EOF_TC'
           package com.example.triggerclicker
+
           import android.Manifest
           import android.app.Activity
           import android.content.Context
@@ -139,10 +148,12 @@ jobs:
           import android.os.Bundle
           import android.provider.Settings
           import android.widget.*
+
           class MainActivity : Activity() {
               private lateinit var tol: EditText
               private lateinit var lead: EditText
               private lateinit var logView: TextView
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   val sp = getSharedPreferences("kl", MODE_PRIVATE)
@@ -160,9 +171,11 @@ jobs:
                   }
                   fun btn(t: String, f: () -> Unit) =
                       Button(this).apply { text = t; setOnClickListener { f() } }.also { root.addView(it) }
+
                   text("Кликер: нажимает, когда движущаяся стрелка касается зоны выбранного цвета")
                   tol = field("Допуск цвета зоны (0-255)", sp.getInt("tol", 25).toString())
                   lead = field("Упреждение, мс (сколько до касания отдавать команду; подстраивается само)", sp.getInt("lead", 80).toString())
+
                   btn("1. Разрешить поверх других окон") {
                       startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                   }
@@ -172,6 +185,7 @@ jobs:
                   btn("3. Запустить") { launch() }
                   btn("4. Лог последнего запуска: поделиться") { shareLog() }
                   logView = text("")
+
                   text("\nПосле запуска появится кружок.\n\n" +
                        "• Тап по кружку — старт / стоп.\n" +
                        "• Удержание — меню из двух кнопок:\n" +
@@ -188,15 +202,19 @@ jobs:
                        "   Clicker_snap_….png — что видела программа (до 8 снимков за запуск).\n" +
                        "Во время теста включи запись экрана, кружок должен быть виден: его вспышки показывают моменты нажатий.")
                   setContentView(ScrollView(this).apply { addView(root) })
+
                   if (Build.VERSION.SDK_INT >= 33)
                       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
               }
+
               override fun onResume() { super.onResume(); refreshLog() }
+
               private fun refreshLog() {
                   val f = java.io.File(filesDir, "last_log.txt")
                   logView.text = if (!f.exists()) "Лога ещё нет: он появится после первой остановки."
                       else "Последний лог:\n" + f.readLines().take(3).joinToString("\n")
               }
+
               private fun shareLog() {
                   val f = java.io.File(filesDir, "last_log.txt")
                   if (!f.exists()) { toast("Лога ещё нет"); return }
@@ -205,12 +223,14 @@ jobs:
                   val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t)
                   startActivity(Intent.createChooser(i, "Поделиться логом"))
               }
+
               private fun launch() {
                   if (!Settings.canDrawOverlays(this)) { toast("Сначала шаг 1"); return }
                   if (ClickerAccessibility.inst == null) { toast("Сначала шаг 2"); return }
                   val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                   startActivityForResult(mpm.createScreenCaptureIntent(), 42)
               }
+
               @Deprecated("simple")
               override fun onActivityResult(req: Int, res: Int, data: Intent?) {
                   super.onActivityResult(req, res, data)
@@ -227,480 +247,14 @@ jobs:
                       moveTaskToBack(true)
                   }
               }
+
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
           }
           EOF_TC
-          cat > app/src/main/java/com/example/triggerclicker/VariantLib.kt <<'EOF_TC'
-          package com.example.triggerclicker
-          import kotlin.math.abs
-          import kotlin.math.exp
-          import kotlin.math.floor
-          import kotlin.math.max
-          import kotlin.math.min
-          // =====================================================================================
-          //  БИБЛИОТЕКА ВАРИАНТОВ. Чистый Kotlin, без Android: поэтому её можно проверять на компьютере.
-          //  1. Lv       — таблица уровней (скорость стрелки, полуширина зоны). Уровни 1-4 измерены, 5-8 — оценки.
-          //  2. Grid     — десятки тысяч готовых вариантов настроек, генерируются при старте, чем быстрее уровень, тем плотнее сетка.
-          //  3. Planner  — ОДНА функция расчёта момента нажатия: её используют и живой движок, и повтор (replay).
-          //  4. Replay   — «что было бы, если бы нажали по-другому»: пересчёт записанного прохода для любого варианта.
-          //  5. Selector — хранит записанные проходы, после каждого промаха прогоняет все варианты уровня и выбирает лучший.
-          // =====================================================================================
-          object Lv {
-              const val N = 8
-              const val MEASURED = 4
-              // °/с. Уровни 1-4 измерены по записям (170, 200, 237, 274). Дальше — оценка по тренду +38 °/с за уровень.
-              val SPEED = floatArrayOf(170f, 200f, 237f, 274f, 312f, 349f, 386f, 423f)
-              // полуширина зоны, градусы. 1-4 измерены (21, 16, 11,4, 6,8 целиком). 5-8 — догадка: линейный тренд даёт для 5-го 1,1°, прежняя таблица 2,2°
-              val HALF = floatArrayOf(10.8f, 8.0f, 5.7f, 3.5f, 1.65f, 1.3f, 1.0f, 0.8f)
-              private fun tol(l: Int): Float = if (l >= MEASURED) 0.6f else max(0.4f, 0.25f * HALF[l])
-              private fun cost(l: Int, half: Float, speed: Float): Float {
-                  val a = (half - HALF[l]) / tol(l)
-                  var c = a * a
-                  if (speed > 0f) {
-                      val b = (speed - SPEED[l]) / (0.07f * SPEED[l])
-                      c += 2f * b * b
-                  }
-                  return c
-              }
-              // самый похожий уровень всегда (для выбора набора вариантов)
-              fun nearest(half: Float, speed: Float): Int {
-                  var best = 0
-                  var bc = Float.MAX_VALUE
-                  for (l in 0 until N) { val c = cost(l, half, speed); if (c < bc) { bc = c; best = l } }
-                  return best
-              }
-              // уровень, только если он уверенно опознан (иначе -1: тогда берём измеренную скорость, а табличную не используем)
-              fun match(half: Float, speed: Float): Int {
-                  var best = -1
-                  var bc = Float.MAX_VALUE
-                  var sc = Float.MAX_VALUE
-                  for (l in 0 until N) {
-                      val c = cost(l, half, speed)
-                      if (c < bc) { sc = bc; bc = c; best = l } else if (c < sc) sc = c
-                  }
-                  if (bc > 3f) return -1
-                  if (speed <= 0f && sc - bc < 1f) return -1     // по ширине одной зоны соседние уровни неразличимы, ждём измеренную скорость
-                  return best
-              }
-              // скорость для расчёта до применения коэффициентов варианта
-              fun omegaBase(meas: Float, measN: Int, tbl: Float, prior: Float, blend: Float): Float {
-                  if (measN > 0) {
-                      if (tbl > 0f && abs(meas - tbl) < 0.08f * tbl) return blend * tbl + (1f - blend) * meas
-                      return meas
-                  }
-                  return if (tbl > 0f) tbl else prior
-              }
-          }
-          // один вариант = полный набор настроек модели времени
-          class V(
-              val id: Int, val lvl: Int,
-              val lead: Int,        // мс: через сколько после команды нажатие «срабатывает» (задержка)
-              val scale: Float,     // множитель скорости
-              val nT: Int,          // сколько последних шагов стрелки берётся в медиану
-              val aim: Float,       // градусов: целиться на столько ДО центра зоны (минус = после)
-              val tick: Int,        // 0 = целиться в касание, 1 = целиться в середину шага игры у ближайшего к центру шага и пропускать безнадёжные проходы
-              val blend: Float      // доля табличной скорости, если измеренная к ней близка
-          ) {
-              fun desc(): String = "L${lvl + 1}#${id % 100000} lead=$lead sc=${scale} aim=${aim} nT=$nT tick=$tick bl=${blend}"
-          }
-          object Grid {
-              const val DEF_IDX = 99_999
-              private class Ax(val lead: IntArray, val scale: FloatArray, val tick: IntArray, val aim: FloatArray, val nT: IntArray, val blend: FloatArray) {
-                  val count: Int = lead.size * scale.size * tick.size * aim.size * nT.size * blend.size
-              }
-              private fun ir(lo: Int, hi: Int, st: Int) = IntArray((hi - lo) / st + 1) { lo + it * st }
-              private fun fr(lo: Float, hi: Float, st: Float): FloatArray {
-                  val n = Math.round((hi - lo) / st) + 1
-                  return FloatArray(n) { Math.round((lo + it * st) * 10000f) / 10000f }
-              }
-              // Чем быстрее уровень, тем плотнее сетка: у 1-2 уровней десятки вариантов, у 4-8 — тысячи.
-              private val ax: Array<Ax> = arrayOf(
-                  Ax(ir(60, 100, 5), floatArrayOf(0.98f, 1f, 1.02f), intArrayOf(0), floatArrayOf(0f), intArrayOf(6), floatArrayOf(0.7f)),
-                  Ax(ir(58, 102, 4), floatArrayOf(0.98f, 1f, 1.02f), intArrayOf(0), floatArrayOf(0f), intArrayOf(6), floatArrayOf(0.5f, 0.7f)),
-                  Ax(ir(50, 110, 3), fr(0.97f, 1.03f, 0.01f), intArrayOf(0, 1), floatArrayOf(0f), intArrayOf(6), floatArrayOf(0.4f, 0.7f)),
-                  Ax(ir(40, 120, 1), fr(0.985f, 1.015f, 0.005f), intArrayOf(0, 1), floatArrayOf(-0.25f, 0f, 0.25f), intArrayOf(4, 6), floatArrayOf(0.7f)),
-                  Ax(ir(30, 130, 1), fr(0.97f, 1.03f, 0.005f), intArrayOf(0, 1), fr(-0.5f, 0.5f, 0.25f), intArrayOf(6), floatArrayOf(0.3f)),
-                  Ax(ir(30, 130, 2), fr(0.94f, 1.06f, 0.01f), intArrayOf(0, 1), floatArrayOf(-0.5f, 0f, 0.5f), intArrayOf(4, 6), floatArrayOf(0.3f)),
-                  Ax(ir(30, 130, 2), fr(0.94f, 1.06f, 0.01f), intArrayOf(0, 1), floatArrayOf(-0.5f, 0f, 0.5f), intArrayOf(4, 6), floatArrayOf(0.3f)),
-                  Ax(ir(30, 130, 2), fr(0.94f, 1.06f, 0.01f), intArrayOf(0, 1), floatArrayOf(-0.5f, 0f, 0.5f), intArrayOf(4, 6), floatArrayOf(0.3f))
-              )
-              fun count(l: Int): Int = ax[l].count
-              fun total(): Int { var s = 0; for (l in 0 until Lv.N) s += ax[l].count; return s }
-              fun get(l: Int, idx: Int): V {
-                  val a = ax[l]
-                  var r = idx
-                  val li = r % a.lead.size; r /= a.lead.size
-                  val si = r % a.scale.size; r /= a.scale.size
-                  val ti = r % a.tick.size; r /= a.tick.size
-                  val ai = r % a.aim.size; r /= a.aim.size
-                  val ni = r % a.nT.size; r /= a.nT.size
-                  val bi = r % a.blend.size
-                  return V(l * 100_000 + idx, l, a.lead[li], a.scale[si], a.nT[ni], a.aim[ai], a.tick[ti], a.blend[bi])
-              }
-              // стартовая заглушка уровня: упреждение берётся из настроек пользователя, остальное — как в прежней версии программы
-              fun defaultFor(l: Int, leadBase: Int): V =
-                  V(l * 100_000 + DEF_IDX, l, leadBase, 1f, 6, 0f, 0, if (l >= Lv.MEASURED) 0.3f else 0.7f)
-              fun byId(id: Int, leadBase: Int): V {
-                  if (id < 0) return defaultFor(0, leadBase)
-                  val l = id / 100_000
-                  val i = id % 100_000
-                  if (l < 0 || l >= Lv.N) return defaultFor(0, leadBase)
-                  return if (i == DEF_IDX || i >= ax[l].count) defaultFor(l, leadBase) else get(l, i)
-              }
-              fun isDefault(id: Int): Boolean = id < 0 || id % 100_000 == DEF_IDX
-              fun summary(): String {
-                  val sb = StringBuilder("total=${total()} per_level:")
-                  for (l in 0 until Lv.N) sb.append(" L${l + 1}=${ax[l].count}")
-                  return sb.toString()
-              }
-          }
-          // результат расчёта момента нажатия. Времена в мс по оси, на которой записаны шаги стрелки.
-          class Plan {
-              var ok = false
-              var skip = false         // безнадёжный проход: ни один шаг стрелки не попадёт в зону
-              var tFireMs = 0.0
-              var tCrossMs = 0.0
-              var remDeg = 0.0
-              var p0 = 0.0             // положение стрелки на момент последнего шага, градусы по ходу (минус = до центра зоны)
-              var step = 0.0           // градусов за шаг игры
-              var kStar = 0
-              var posStar = 0.0
-              val scr = DoubleArray(16)
-          }
-          object Planner {
-              const val TICK_MS = 32.8   // шаг обновления стрелки в игре (измерено: 32,8 мс)
-              const val SKIP_FRAC = 0.85
-              const val COMMIT_MS = 45.0
-              const val LATE_FRAC = 0.5
-              const val LATE_CAP_MS = 20.0
-              // t — мс, a — угол относительно зоны (градусы), dir — куда растёт угол (+1/-1), w — скорость °/с, half — полуширина зоны, градусы,
-              // effLead — упреждение, мс.
-              fun plan(v: V, t: DoubleArray, a: FloatArray, n: Int, dir: Int, w: Double, half: Double, effLead: Double, out: Plan) {
-                  out.ok = false; out.skip = false
-                  val k = min(n, min(v.nT, 12))
-                  if (k < 2 || w <= 0.0) return
-                  val tL = t[n - 1]
-                  val s = out.scr
-                  var m = 0
-                  for (i in n - k until n) {
-                      val x = a[i] + dir * w * (tL - t[i]) / 1000.0
-                      var j = m
-                      while (j > 0 && s[j - 1] > x) { s[j] = s[j - 1]; j-- }
-                      s[j] = x
-                      m++
-                  }
-                  val thHat = if (m % 2 == 1) s[m / 2] else 0.5 * (s[m / 2 - 1] + s[m / 2])
-                  val p0 = thHat * dir
-                  val rem = -v.aim - p0
-                  out.p0 = p0; out.remDeg = rem
-                  val step = w * TICK_MS / 1000.0
-                  out.step = step
-                  if (v.tick == 0) {
-                      if (rem < 0.0) return
-                      val tc = tL + rem / w * 1000.0
-                      out.tCrossMs = tc; out.tFireMs = tc - effLead; out.ok = true
-                  } else {
-                      var kk = Math.round(rem / step).toInt()
-                      if (kk < 1) kk = 1
-                      val pos = p0 + kk * step
-                      out.kStar = kk; out.posStar = pos
-                      out.ok = true
-                      if (abs(pos) > half * SKIP_FRAC) { out.skip = true; return }
-                      val tt = tL + kk * TICK_MS
-                      out.tCrossMs = tt
-                      out.tFireMs = tt + TICK_MS / 2.0 - effLead
-                  }
-              }
-              // Ожидаемое место остановки стрелки при задержке latHat (для журнала: прогноз против факта), градусы по ходу
-              fun predStop(p0: Double, step: Double, tFireMs: Double, latHat: Double): Double {
-                  var j = floor((tFireMs + latHat) / TICK_MS).toInt()
-                  if (j < 0) j = 0
-                  return p0 + j * step
-              }
-          }
-          // записанный проход: что видел движок к моменту нажатия и где стрелка остановилась
-          class Pass(
-              val lvl: Int, val half: Float, val dir: Int, val n: Int,
-              val t: DoubleArray,        // мс относительно момента нажатия (отрицательные = до нажатия)
-              val a: FloatArray,         // угол относительно зоны в этих шагах
-              val omMeas: Float, val omN: Int, val omTbl: Float, val omPrior: Float, val omTrue: Float,
-              val decMs: Float,          // сколько прошло от кадра последнего шага до решения
-              val usedId: Int, val usedLead: Int, val usedTick: Int
-          ) {
-              var stopS = 0f             // где остановилась стрелка (градусы по ходу, минус = до центра)
-              var stopDt = 0.0           // когда на экране увидели этот шаг, мс относительно нажатия
-              var hit = -1               // 1 попали, 0 промах, -1 неизвестно
-              var valid = false
-          }
-          class Report(val lvl: Int, val n: Int, val note: String) {
-              var bestId = -1
-              var bestScore = 0.0
-              var incId = -1
-              var incScore = 0.0
-              var changed = false
-              val top = ArrayList<String>()
-              fun line(): String {
-                  val sb = StringBuilder("L${lvl + 1} passes=$n $note")
-                  if (n > 0) {
-                      sb.append(" inc=${f2(incScore)} best=${f2(bestScore)}")
-                      for (s in top) sb.append(" | ").append(s)
-                  }
-                  return sb.toString()
-              }
-          }
-          private fun f2(x: Double): String = String.format(java.util.Locale.US, "%.3f", x)
-          object Replay {
-              const val U_SKIP = 0.8        // польза осознанного пропуска безнадёжного прохода: чуть хуже попадания, но намного лучше промаха (промах заканчивает кражу)
-              const val U_NOFIRE = 0.3      // вариант не смог бы нажать (опоздал, не хватило шагов): это НЕ осознанный пропуск, награды за него нет
-              const val SAMPLES = 4
-              // Результат в res: [0] польза, [1] доля попадания при нажатии, [2] 1 = нажали бы, 0 = пропустили
-              fun eval(v: V, p: Pass, pl: Plan, res: DoubleArray, jit: Double) {
-                  res[0] = U_NOFIRE; res[1] = 0.0; res[2] = 0.0
-                  val w = (Lv.omegaBase(p.omMeas, p.omN, p.omTbl, p.omPrior, v.blend) * v.scale).toDouble()
-                  if (w < 30.0) return
-                  Planner.plan(v, p.t, p.a, p.n, p.dir, w, p.half.toDouble(), v.lead.toDouble(), pl)
-                  if (!pl.ok) return
-                  if (pl.skip) { res[0] = U_SKIP; return }
-                  var nUsed = p.n
-                  var nowV = p.t[p.n - 1] + p.decMs
-                  if (pl.tFireMs < nowV - 2.0) {
-                      // этот вариант решил бы раньше, когда последних шагов ещё не было: пересчитываем по тем, что были
-                      while (nUsed > 2 && p.t[nUsed - 1] + p.decMs > pl.tFireMs) nUsed--
-                      Planner.plan(v, p.t, p.a, nUsed, p.dir, w, p.half.toDouble(), v.lead.toDouble(), pl)
-                      if (!pl.ok) return
-                      if (pl.skip) { res[0] = U_SKIP; return }
-                      nowV = p.t[nUsed - 1] + p.decMs
-                  }
-                  val halfMs = min(p.half / w * 1000.0, Planner.LATE_CAP_MS)
-                  if (pl.tFireMs - nowV < -halfMs * Planner.LATE_FRAC) return      // опоздал бы: пропуск
-                  val step = p.omTrue * Planner.TICK_MS / 1000.0
-                  val tau = max(0.1, 0.12 * p.half)
-                  var sum = 0.0
-                  var wsum = 0.0
-                  // устойчивая оценка: момент нажатия сдвигаем на разброс задержки (jit), поэтому выигрывают варианты, у которых запас по времени, а не случайно удачные
-                  for (q in 0 until 5) {
-                      val dt = SH[q] * jit
-                      for (j in 0 until SAMPLES) {
-                          val lat = p.stopDt + (j + 0.5) / SAMPLES * Planner.TICK_MS      // задержка нажатия известна с точностью до одного шага игры
-                          val e = pl.tFireMs + dt + lat
-                          val k = floor((e - p.stopDt) / Planner.TICK_MS)
-                          val s = p.stopS + k * step
-                          sum += SW[q] / (1.0 + exp((abs(s) - p.half) / tau))
-                          wsum += SW[q]
-                      }
-                  }
-                  res[1] = sum / wsum
-                  res[0] = res[1]
-                  res[2] = 1.0
-              }
-              private val SH = doubleArrayOf(-1.5, -0.75, 0.0, 0.75, 1.5)
-              private val SW = doubleArrayOf(0.1, 0.2, 0.4, 0.2, 0.1)
-          }
-          class Selector {
-              companion object {
-                  const val MIN_PASSES = 8
-                  const val MAX_PER_LEVEL = 60
-                  const val SWITCH_MARGIN = 0.04
-                  const val MAX_ERR_MS = 120.0
-              }
-              val passes = ArrayList<Pass>()
-              val active = IntArray(Lv.N) { -1 }
-              val prevAct = IntArray(Lv.N) { -1 }
-              val pending = IntArray(Lv.N) { -2 }      // -2 = нет ожидающей замены
-              val liveHit = IntArray(Lv.N)
-              val liveMiss = IntArray(Lv.N)
-              @Volatile var tickOk = false
-              @Volatile var tickNote = "нет данных"
-              @Volatile var latMed = 95.0
-              @Volatile var latSd = 0.0
-              @Volatile var latN = 0
-              @Volatile var jitterMs = 8.0
-              fun addPass(p: Pass) {
-                  synchronized(passes) {
-                      passes.add(p)
-                      var cnt = 0
-                      for (q in passes) if (q.lvl == p.lvl) cnt++
-                      if (cnt > MAX_PER_LEVEL) {
-                          for (i in passes.indices) if (passes[i].lvl == p.lvl) { passes.removeAt(i); break }
-                      }
-                  }
-              }
-              fun descId(id: Int, lvl: Int): String = if (Grid.isDefault(id)) "L${lvl + 1} стартовый" else Grid.byId(id, 80).desc()
-              fun isTrusted(lvl: Int): Boolean = !Grid.isDefault(active[lvl])
-              fun variantFor(lvl: Int, leadBase: Int): V = Grid.byId(if (active[lvl] == -1) lvl * 100_000 + Grid.DEF_IDX else active[lvl], leadBase)
-              // Замену применяем только между кражами. Возвращает строки для журнала.
-              fun commit(stealActive: Boolean): List<String> {
-                  val out = ArrayList<String>()
-                  if (stealActive) return out
-                  for (l in 0 until Lv.N) {
-                      if (pending[l] != -2) {
-                          prevAct[l] = active[l]
-                          active[l] = pending[l]
-                          pending[l] = -2
-                          liveHit[l] = 0; liveMiss[l] = 0
-                          out.add("SWITCH L${l + 1} -> ${descId(active[l], l)} (было ${descId(prevAct[l], l)})")
-                      }
-                  }
-                  return out
-              }
-              // Живой исход нажатия новым вариантом. Если новый вариант сразу промахивается, возвращаемся к прежнему.
-              fun outcome(lvl: Int, hit: Boolean): String? {
-                  if (hit) liveHit[lvl]++ else liveMiss[lvl]++
-                  if (!Grid.isDefault(active[lvl]) && liveMiss[lvl] >= 2 && liveHit[lvl] == 0) {
-                      val was = active[lvl]
-                      active[lvl] = prevAct[lvl]
-                      liveHit[lvl] = 0; liveMiss[lvl] = 0
-                      return "REVERT L${lvl + 1}: ${descId(was, lvl)} два промаха подряд без попаданий, вернул прежний"
-                  }
-                  return null
-              }
-              // Можно ли доверять модели «зачёт по остановившемуся шагу»: на быстрых уровнях видимое место остановки должно совпадать с HIT/MISS
-              fun checkTickModel() {
-                  var n = 0
-                  var agree = 0
-                  synchronized(passes) {
-                      for (p in passes) {
-                          if (!p.valid || p.hit < 0) continue
-                          val stepDeg = p.omTrue * Planner.TICK_MS / 1000.0
-                          if (stepDeg < 1.1 * p.half) continue
-                          n++
-                          val inside = abs(p.stopS) <= p.half
-                          if (inside == (p.hit == 1)) agree++
-                      }
-                  }
-                  tickOk = n >= 8 && agree >= 0.85 * n
-                  tickNote = "n=$n agree=$agree"
-              }
-              // задержка нажатия: медиана и разброс по записанным проходам (нижняя оценка разброса: шаг игры даёт свои +-9,5 мс)
-              fun latencyStats() {
-                  val xs = ArrayList<Double>()
-                  synchronized(passes) { for (p in passes) if (p.valid && p.usedTick == 0) xs.add(p.stopDt + Planner.TICK_MS / 2.0) }
-                  latN = xs.size
-                  if (xs.size >= 3) {
-                      xs.sort()
-                      latMed = xs[xs.size / 2]
-                      var m = 0.0
-                      for (x in xs) m += x
-                      m /= xs.size
-                      var s = 0.0
-                      for (x in xs) s += (x - m) * (x - m)
-                      latSd = Math.sqrt(s / xs.size)
-                      // из наблюдаемого разброса вычитаем вклад квантования шагом игры (около 9,5 мс) и кадров; оценку держим в разумных рамках
-                      jitterMs = min(15.0, max(5.0, Math.sqrt(max(0.0, latSd * latSd - 90.0))))
-                  }
-              }
-              private fun reg(v: V, leadBase: Int): Double =
-                  0.004 * (abs(v.lead - leadBase) / 10.0 + abs(v.scale - 1f) / 0.005 + abs(v.aim) / 0.25 + v.tick + (if (v.nT != 6) 0.5 else 0.0))
-              // Прогон всех вариантов уровня по записанным проходам. Лучший, если он заметно лучше действующего, становится «ожидающим».
-              fun replayLevel(lvl: Int, leadBase: Int): Report {
-                  val ps = ArrayList<Pass>()
-                  synchronized(passes) { for (p in passes) if (p.lvl == lvl && p.valid) ps.add(p) }
-                  val n = ps.size
-                  if (n < MIN_PASSES) return Report(lvl, n, "мало проходов (нужно $MIN_PASSES), вариант не меняю")
-                  val rep = Report(lvl, n, if (tickOk) "tick-модель подтверждена" else "tick-модель не подтверждена: только обычные варианты")
-                  val wts = DoubleArray(n) { Math.pow(0.96, (n - 1 - it).toDouble()) }
-                  val pl = Plan()
-                  val res = DoubleArray(3)
-                  val jit = jitterMs
-                  val incId = if (active[lvl] == -1) lvl * 100_000 + Grid.DEF_IDX else active[lvl]
-                  // счёт по всем проходам и по двум половинам (чётные / нечётные) для проверки, что выигрыш не случайный
-                  val sc = DoubleArray(3)
-                  fun score(v: V, out: DoubleArray) {
-                      var s0 = 0.0; var w0 = 0.0; var s1 = 0.0; var w1 = 0.0; var s2 = 0.0; var w2 = 0.0
-                      for (i in 0 until n) {
-                          Replay.eval(v, ps[i], pl, res, jit)
-                          val x = wts[i] * res[0]
-                          s0 += x; w0 += wts[i]
-                          if (i % 2 == 0) { s1 += x; w1 += wts[i] } else { s2 += x; w2 += wts[i] }
-                      }
-                      out[0] = s0 / w0; out[1] = s1 / max(w1, 1e-9); out[2] = s2 / max(w2, 1e-9)
-                  }
-                  val inc = Grid.byId(incId, leadBase)
-                  val incSc = DoubleArray(3)
-                  score(inc, incSc)
-                  rep.incId = incId
-                  rep.incScore = incSc[0] - reg(inc, leadBase)
-                  var bestV = inc
-                  var bestS = rep.incScore
-                  val bestSc = DoubleArray(3)
-                  for (q in 0 until 3) bestSc[q] = incSc[q]
-                  val topS = DoubleArray(3) { -1e9 }
-                  val topV = arrayOfNulls<V>(3)
-                  val cnt = Grid.count(lvl)
-                  for (i in 0 until cnt) {
-                      val v = Grid.get(lvl, i)
-                      if (v.tick == 1 && !tickOk) continue
-                      score(v, sc)
-                      val s = sc[0] - reg(v, leadBase)
-                      if (s > bestS) { bestS = s; bestV = v; for (q in 0 until 3) bestSc[q] = sc[q] }
-                      var j = 2
-                      while (j >= 0 && s > topS[j]) j--
-                      if (j < 2) {
-                          for (q in 2 downTo j + 2) { topS[q] = topS[q - 1]; topV[q] = topV[q - 1] }
-                          topS[j + 1] = s; topV[j + 1] = v
-                      }
-                  }
-                  for (j in 0 until 3) { val tv = topV[j]; if (tv != null) rep.top.add("${tv.desc()} ${f2(topS[j])}") }
-                  rep.bestId = bestV.id
-                  rep.bestScore = bestS
-                  // замена только если выигрыш заметный И подтверждён на обеих половинах данных
-                  val bothHalves = bestSc[1] > incSc[1] && bestSc[2] > incSc[2]
-                  if (bestV.id != inc.id && bestS >= rep.incScore + SWITCH_MARGIN && bothHalves) {
-                      rep.changed = true
-                      pending[lvl] = bestV.id
-                  }
-                  return rep
-              }
-              // ---- хранение: обычный текст в файле приложения ----
-              fun toText(): String {
-                  val sb = StringBuilder()
-                  for (l in 0 until Lv.N) sb.append("A ").append(l).append(' ').append(active[l]).append(' ').append(prevAct[l]).append('\n')
-                  synchronized(passes) {
-                      for (p in passes) {
-                          if (!p.valid) continue
-                          sb.append("Q ").append(p.lvl).append('|').append(p.half).append('|').append(p.dir).append('|').append(p.omMeas).append('|')
-                              .append(p.omN).append('|').append(p.omTbl).append('|').append(p.omPrior).append('|').append(p.omTrue).append('|')
-                              .append(p.decMs).append('|').append(p.stopS).append('|').append(p.stopDt).append('|').append(p.hit).append('|')
-                              .append(p.usedId).append('|').append(p.usedLead).append('|').append(p.usedTick).append('|')
-                          for (i in 0 until p.n) sb.append(String.format(java.util.Locale.US, "%.1f,%.2f;", p.t[i], p.a[i]))
-                          sb.append('\n')
-                      }
-                  }
-                  return sb.toString()
-              }
-              fun fromText(s: String) {
-                  try {
-                      synchronized(passes) { passes.clear() }
-                      for (line in s.split('\n')) {
-                          if (line.startsWith("A ")) {
-                              val f = line.substring(2).split(' ')
-                              val l = f[0].toInt()
-                              if (l in 0 until Lv.N) { active[l] = f[1].toInt(); prevAct[l] = f[2].toInt() }
-                          } else if (line.startsWith("Q ")) {
-                              val f = line.substring(2).split('|')
-                              if (f.size < 16) continue
-                              val ticks = f[15].split(';').filter { it.isNotEmpty() }
-                              val n = ticks.size
-                              if (n < 2) continue
-                              val t = DoubleArray(n)
-                              val a = FloatArray(n)
-                              for (i in 0 until n) { val q = ticks[i].split(','); t[i] = q[0].toDouble(); a[i] = q[1].toFloat() }
-                              val p = Pass(f[0].toInt(), f[1].toFloat(), f[2].toInt(), n, t, a, f[3].toFloat(), f[4].toInt(), f[5].toFloat(), f[6].toFloat(),
-                                  f[7].toFloat(), f[8].toFloat(), f[12].toInt(), f[13].toInt(), f[14].toInt())
-                              p.stopS = f[9].toFloat(); p.stopDt = f[10].toDouble(); p.hit = f[11].toInt(); p.valid = true
-                              addPass(p)
-                          }
-                      }
-                  } catch (e: Exception) {
-                      // повреждённый файл: начинаем с чистого листа, программа продолжает работать
-                      synchronized(passes) { passes.clear() }
-                      for (l in 0 until Lv.N) { active[l] = -1; prevAct[l] = -1 }
-                  }
-              }
-          }
-          EOF_TC
+          mkdir -p app/src/main/java/com/example/triggerclicker
           cat > app/src/main/java/com/example/triggerclicker/OverlayService.kt <<'EOF_TC'
           package com.example.triggerclicker
+
           import android.animation.ValueAnimator
           import android.app.*
           import android.content.ContentValues
@@ -745,6 +299,7 @@ jobs:
           import kotlin.math.min
           import kotlin.math.sin
           import kotlin.math.sqrt
+
           // =====================================================================================
           //  КАК ЭТО РАБОТАЕТ
           //  1. Цвет выбирается ОДИН — цвет ЗОНЫ (берётся среднее по 3x3 пикселям).
@@ -767,10 +322,11 @@ jobs:
               val SPEED_DEG_S = floatArrayOf(170f, 200f, 237f, 274f, 312f)
               // Полуширина зоны по уровням, градусы (измерено: 21°, 16°, 11,4°, 6,8° целиком; для пятого — оценка).
               // Уровень определяется по ширине зоны — это надёжнее, чем по скорости: ширина видна сразу, до первого шага стрелки.
-              val HALF_DEG = floatArrayOf(10.8f, 8.0f, 5.7f, 3.5f, 2.2f)
+              val HALF_DEG = floatArrayOf(10.8f, 8.0f, 5.7f, 3.4f, 3.4f)   // по записи с 4 попаданиями подряд: зона перестаёт сужаться на 4-м уровне, 5-й отличается только скоростью
               const val LEVEL_TOL_DEG = 1.3f      // зона не похожа ни на один уровень (на столько градусов) -> табличную скорость не используем
               const val OMEGA_SNAP_FRAC = 0.08f   // измеренная скорость ближе табличной чем на 8% -> подтягиваем к таблице
               const val OMEGA_SNAP_W = 0.7f       // доля табличной скорости в итоговой (скорости в игре строго по уровням)
+
               // --- зрение ---
               const val MIN_COLOR_TOL = 40        // минимальный допуск цвета зоны (0-255)
               const val STRIDE = 2                // смотрим каждый 2-й пиксель (1 = точнее, но тяжелее). Большую рамку программа сама прореживает
@@ -784,6 +340,7 @@ jobs:
               const val BLOB_R = 3                // «пятно» = область движения шире (2*R+1) точек выборки (рука-подсказка)
               const val LINK_R = 3                // точки ближе этого считаются одной линией
               const val ZONE_MIN_PX = 12          // минимум точек выборки цвета зоны
+
               // --- траектория ---
               const val DUP_DEG = 1.0f            // угол изменился меньше -> «тот же кадр»
               const val JUMP_DEG = 25f            // прыжок угла больше -> стрелка начала заново
@@ -800,6 +357,7 @@ jobs:
               const val TICK_GATE_DEG = 3.5f      // шаг стрелки дальше этого от прямой траектории считается ложным
               const val MAX_CANDS = 8             // сколько кандидатов-линий рассматривать за кадр
               const val STALE_MS = 100            // линии стрелки не было дольше -> не жмём
+
               // --- время нажатия ---
               const val COMMIT_MS = 45            // за сколько мс до нажатия «фиксируем» момент и ждём точно. Не меньше шага кадров игры
               const val LATE_TOL_FRAC = 0.5       // можно опоздать не больше этой доли полуширины зоны (в мс), иначе ждём следующий проход
@@ -807,6 +365,7 @@ jobs:
               const val LEAD_MAX_MS = 300
               const val LEAD_CAL_SPAN_MS = 60     // самонастройка уходит от твоего упреждения не дальше чем на столько мс
               const val REARM_MS = 300L           // пауза после нажатия
+
               // --- самонастройка упреждения по месту остановки стрелки ---
               const val CAL_GAIN = 0.3            // 0 = выключить самонастройку. Дальше учитываем МЕДИАНУ трёх последних остановок, а не одну (одна шумит)
               const val CAL_GAIN_FIRST = 0.5      // первые остановки после старта подстраиваемся резче, чтобы быстрее найти задержку нажатия
@@ -816,13 +375,16 @@ jobs:
               const val CAL_MAX_ERR_MS = 120.0    // ошибки больше этой считаем случайностью
               const val CAL_STILL_MS = 120        // стрелка не двигалась столько мс = остановилась
               const val MISS_AFTER_MS = 350       // стрелка всё ещё бежит через столько мс после нажатия = промах
+
               // --- журнал и снимки (файлы попадают в «Загрузки») ---
               const val LOG_MAX_LINES = 2500
               const val SNAP_MAX = 8              // сколько снимков «что видит программа» сохранять за запуск
               const val STAT_EVERY_MS = 2000L     // как часто писать в журнал качество слежения
           }
+
           class OverlayService : Service() {
               private class Act(val label: String, val bg: Int, val deg: Int, val onClick: () -> Unit)
+
               private val ui = Handler(Looper.getMainLooper())
               private lateinit var wm: WindowManager
               private var projection: MediaProjection? = null
@@ -833,6 +395,7 @@ jobs:
               private var W = 0
               private var H = 0
               private var dpi = 0
+
               // прямоугольная рамка слежения, точка нажатия, кружок-меню (px)
               private var fx = 300; private var fy = 300; private var fw = 600; private var fh = 300
               private var tx = 700; private var ty = 500
@@ -857,7 +420,9 @@ jobs:
               @Volatile private var lastLineNs = 0L
               @Volatile private var contactUntilNs = 0L   // кружок вспыхивает зелёным при касании стрелки и зоны
               @Volatile private var flashUntilNs = 0L     // и белым при нажатии
+
               private var tol = 25
+
               // ---- зрение: сетка выборки и два последних РАЗНЫХ кадра ----
               private val nxs = IntArray(Tune.NEEDLE_MAX_PTS)
               private val nys = IntArray(Tune.NEEDLE_MAX_PTS)
@@ -893,6 +458,7 @@ jobs:
               private var aHaveE = false
               private var aRel = 0f         // угол стрелки относительно направления «ось -> центр зоны», градусы; 0 = стрелка точно на зоне
               private var aHalfDeg = 8f     // полуширина зоны, градусы
+
               // ось качания стрелки: все линии стрелки проходят через неё. Находится сама за первые ~0,5 с качания.
               private var pivOk = false
               private var pivX = 0.0
@@ -916,6 +482,7 @@ jobs:
               private var halfSm = 0f       // сглаженная полуширина зоны
               private var halfN = 0
               private var zoneLvl = -1      // уровень скорости по ширине зоны: 0..4, -1 = не определён
+
               // ---- траектория ----
               private var prevZx = -1f
               private var prevZy = -1f
@@ -923,8 +490,8 @@ jobs:
               private var lastTickTh = Float.NaN
               private var lastTickNs = 0L
               private var swDir = 0         // +1 / -1: куда растёт угол, 0 пока неизвестно
-              private val tkT = LongArray(12)
-              private val tkA = FloatArray(12)
+              private val tkT = LongArray(8)
+              private val tkA = FloatArray(8)
               private var tkN = 0
               private var omega = 0f        // скорость стрелки, °/с (сглаженная)
               private var omegaN = 0
@@ -936,6 +503,7 @@ jobs:
               private var lampZ = false
               private var lampC = false
               private var lampNs = 0L
+
               // ---- нажатие ----
               private var waitChange = false
               private var lastZx = 0f
@@ -951,20 +519,7 @@ jobs:
               private var calN = 0
               private var aDistinct = false
               @Volatile private var framesDist = 0
-              // ---- библиотека вариантов: выбор настроек по записанным проходам (см. VariantLib.kt) ----
-              private val sel = Selector()
-              private val replayLock = Any()
-              private val seenN = IntArray(Lv.N)
-              private var curPass: Pass? = null
-              private var curV: V? = null
-              private var fireTrusted = false
-              private var fireCallNs = 0L
-              private var firePredS = Double.NaN
-              private var stealTaps = 0
-              private var lastSkipLogNs = 0L
-              private val planT = DoubleArray(12)
-              private val planA = FloatArray(12)
-              private val plan = Plan()
+
               // ---- журнал попыток и снимки ----
               private val logLines = ArrayList<String>()
               private val stopErrs = ArrayList<Double>()
@@ -983,11 +538,13 @@ jobs:
               private var lastStatNs = 0L
               private var winDist = 0
               private var winLine = 0
+
               private var aiming = true
               private var expanded = false
               private val menuViews = ArrayList<View>()
               private var pipette: PipetteView? = null
               private val menuClose = Runnable { collapse() }
+
               private lateinit var frameV: View
               private lateinit var frameP: WindowManager.LayoutParams
               private lateinit var moveH: Handle
@@ -996,49 +553,54 @@ jobs:
               private lateinit var hudRoot: FrameLayout
               private lateinit var hudP: WindowManager.LayoutParams
               private lateinit var bubble: BubbleView
+
               private fun bubbleSize(): Int = (resources.displayMetrics.density * 56f).toInt()
+
               private val S: Int
                   get() = (bubbleSize() * 0.6f).toInt()
+
               override fun onBind(i: Intent?): IBinder? = null
+
               override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
                   if (i?.action == "com.example.triggerclicker.STOP") { stopSelf(); return START_NOT_STICKY }
                   if (i == null || projection != null) return START_NOT_STICKY
                   startFg()
                   load()
-                  loadSel()
                   tol = i.getIntExtra("tol", 25)
                   leadMs = i.getIntExtra("lead", leadMs).coerceIn(0, Tune.LEAD_MAX_MS)
                   leadBase = leadMs
+
                   val code = i.getIntExtra("code", 0)
                   @Suppress("DEPRECATION")
                   val data: Intent = (if (Build.VERSION.SDK_INT >= 33)
-                      i.getParcelableExtra("data", Intent::class.java) else i.getParcelableExtra("data")) ?: run {
-                      stopSelf(); return START_NOT_STICKY
+            i.getParcelableExtra("data", Intent::class.java) else i.getParcelableExtra("data")) ?: run {
+            stopSelf(); return START_NOT_STICKY
                   }
                   val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                   projection = mpm.getMediaProjection(code, data).also {
-                      it.registerCallback(object : MediaProjection.Callback() {
-                          override fun onStop() { ui.post { stopSelf() } }
-                      }, ui)
+            it.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { ui.post { stopSelf() } }
+            }, ui)
                   }
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
                   setupCapture()
                   if (firstRun) {
-                      fw = (W * 0.8f).toInt(); fh = (H * 0.3f).toInt()
-                      fx = (W - fw) / 2; fy = (H * 0.1f).toInt()
-                      tx = W / 2; ty = (H * 0.75f).toInt()
+            fw = (W * 0.8f).toInt(); fh = (H * 0.3f).toInt()
+            fx = (W - fw) / 2; fy = (H * 0.1f).toInt()
+            tx = W / 2; ty = (H * 0.75f).toInt()
                   }
                   if (hudX == Int.MIN_VALUE) { hudX = W - bubbleSize(); hudY = H / 3 }
                   clampAll()
                   buildOverlay()
                   Thread {
-                      android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
-                      loop()
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            loop()
                   }.apply { isDaemon = true; start() }
                   tickStatus()
                   toast("Тап по кружку — старт/стоп. Удержание — меню.")
                   return START_NOT_STICKY
               }
+
               private fun startFg() {
                   val nm = getSystemService(NotificationManager::class.java)
                   nm.createNotificationChannel(NotificationChannel("tc", "Кликер", NotificationManager.IMPORTANCE_LOW))
@@ -1046,29 +608,34 @@ jobs:
                   val pi = PendingIntent.getService(this, 1, stopI, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                   @Suppress("DEPRECATION")
                   val n = Notification.Builder(this, "tc")
-                      .setContentTitle("Кликер работает")
-                      .setContentText("Тап по кружку — старт/стоп. Закрыть — кнопка ниже.")
-                      .setSmallIcon(android.R.drawable.ic_menu_compass)
-                      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Закрыть", pi)
-                      .build()
+            .setContentTitle("Кликер работает")
+            .setContentText("Тап по кружку — старт/стоп. Закрыть — кнопка ниже.")
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Закрыть", pi)
+            .build()
                   if (Build.VERSION.SDK_INT >= 29)
-                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                   else startForeground(1, n)
               }
+
               private var curToast: Toast? = null
+
               private fun toast(s: String) {
                   ui.post {
-                      curToast?.cancel()
-                      curToast = Toast.makeText(this, s, Toast.LENGTH_SHORT)
-                      curToast?.show()
+            curToast?.cancel()
+            curToast = Toast.makeText(this, s, Toast.LENGTH_SHORT)
+            curToast?.show()
                   }
               }
+
               private fun keepMenu() {
                   ui.removeCallbacks(menuClose)
                   ui.postDelayed(menuClose, 7000)
               }
+
               // ---------- сохранение настроек ----------
               private fun prefs() = getSharedPreferences("kl", MODE_PRIVATE)
+
               private fun load() {
                   val p = prefs()
                   firstRun = !p.contains("rw")
@@ -1079,14 +646,16 @@ jobs:
                   color = p.getInt("color", Color.YELLOW)
                   leadMs = p.getInt("lead", 80)
               }
+
               private fun save() {
                   prefs().edit()
-                      .putInt("rx", fx).putInt("ry", fy).putInt("rw", fw).putInt("rh", fh)
-                      .putInt("tx", tx).putInt("ty", ty)
-                      .putInt("hx", hudX).putInt("hy", hudY)
-                      .putInt("color", color).putInt("lead", leadMs)
-                      .apply()
+            .putInt("rx", fx).putInt("ry", fy).putInt("rw", fw).putInt("rh", fh)
+            .putInt("tx", tx).putInt("ty", ty)
+            .putInt("hx", hudX).putInt("hy", hudY)
+            .putInt("color", color).putInt("lead", leadMs)
+            .apply()
               }
+
               // ---------- захват экрана ----------
               @Suppress("DEPRECATION")
               private fun setupCapture() {
@@ -1099,26 +668,28 @@ jobs:
                   val old = reader
                   reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
                   if (vd == null) {
-                      vd = projection!!.createVirtualDisplay("tc", W, H, dpi,
-                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null)
+            vd = projection!!.createVirtualDisplay("tc", W, H, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null)
                   } else {
-                      vd!!.resize(W, H, dpi)
-                      vd!!.surface = reader!!.surface
+            vd!!.resize(W, H, dpi)
+            vd!!.surface = reader!!.surface
                   }
                   old?.close()
+
                   // при повороте экрана переносим всё в видимую область
                   if (oldW > 0 && (oldW != W || oldH != H) && ::hudRoot.isInitialized) {
-                      collapse(false)
-                      fx = fx * W / oldW; fy = fy * H / oldH
-                      fw = fw * W / oldW; fh = fh * H / oldH
-                      tx = tx * W / oldW; ty = ty * H / oldH
-                      hudX = hudX * W / oldW; hudY = hudY * H / oldH
-                      clampAll()
-                      hudX = if (hudX + bubbleSize() / 2 < W / 2) 0 else W - bubbleSize()
-                      relayoutAll()
-                      histN = 0; resetSweep(); pivOk = false; plN = 0
+            collapse(false)
+            fx = fx * W / oldW; fy = fy * H / oldH
+            fw = fw * W / oldW; fh = fh * H / oldH
+            tx = tx * W / oldW; ty = ty * H / oldH
+            hudX = hudX * W / oldW; hudY = hudY * H / oldH
+            clampAll()
+            hudX = if (hudX + bubbleSize() / 2 < W / 2) 0 else W - bubbleSize()
+            relayoutAll()
+            histN = 0; resetSweep(); pivOk = false; plN = 0
                   }
               }
+
               private fun clampAll() {
                   val b = bubbleSize()
                   fw = fw.coerceIn(60, max(60, W))
@@ -1130,14 +701,17 @@ jobs:
                   hudX = hudX.coerceIn(0, max(0, W - b))
                   hudY = hudY.coerceIn(0, max(0, H - b))
               }
+
               override fun onConfigurationChanged(c: Configuration) {
                   super.onConfigurationChanged(c)
                   if (projection != null) ui.postDelayed({ setupCapture() }, 300)
               }
+
               private fun refresh() {
                   val n = try { reader?.acquireLatestImage() } catch (e: Exception) { null }
                   if (n != null) { cur?.close(); cur = n }
               }
+
               private fun px(x: Int, y: Int): Int {
                   val im = cur ?: return 0
                   if (x < 0 || y < 0 || x >= im.width || y >= im.height) return 0
@@ -1147,6 +721,7 @@ jobs:
                   if (o + 2 >= b.limit()) return 0
                   return Color.rgb(b.get(o).toInt() and 255, b.get(o + 1).toInt() and 255, b.get(o + 2).toInt() and 255)
               }
+
               // цвет зоны: ровно 3x3 пикселя вокруг точки касания, по каждому каналу берётся середина (медиана),
               // поэтому край зоны или тонкая линия рядом цвет не портят
               private fun pick3x3(x: Int, y: Int): Int = synchronized(lock) {
@@ -1157,42 +732,46 @@ jobs:
                   val bs = IntArray(9)
                   var k = 0
                   for (dy in -1..1) for (dx in -1..1) {
-                      val p = px(x + dx, y + dy)
-                      if (p == 0) return 0
-                      rs[k] = Color.red(p); gs[k] = Color.green(p); bs[k] = Color.blue(p)
-                      k++
+            val p = px(x + dx, y + dy)
+            if (p == 0) return 0
+            rs[k] = Color.red(p); gs[k] = Color.green(p); bs[k] = Color.blue(p)
+            k++
                   }
                   rs.sort(); gs.sort(); bs.sort()
                   Color.rgb(rs[4], gs[4], bs[4])
               }
+
               private fun grid(x: Int, y: Int, n: Int): IntArray = synchronized(lock) {
                   refresh()
                   IntArray(n * n) { i -> px(x + i % n - n / 2, y + i / n - n / 2) }
               }
+
               // ---------- движок ----------
               private fun click() {
                   val s = ClickerAccessibility.inst ?: return
                   clicks++
                   s.tap((tx + offX).toFloat(), (ty + offY).toFloat()) { ok, queueMs, doneMs ->
-                      if (ok) { tapOk++ } else { tapFail++ }
-                      lg("TAP", "ok=${if (ok) 1 else 0} queue_ms=${f1(queueMs)} done_ms=${f1(doneMs)}")
+            if (ok) { tapOk++ } else { tapFail++ }
+            lg("TAP", "ok=${if (ok) 1 else 0} queue_ms=${f1(queueMs)} done_ms=${f1(doneMs)}")
                   }
                   flashUntilNs = System.nanoTime() + 200_000_000L      // белая вспышка кружка при каждом нажатии
                   ui.post { bubble.invalidate() }
                   ui.postDelayed({ bubble.invalidate() }, 220)
               }
+
               // Движок работает всегда (лампочки и вспышки видны и до старта), а нажимает только после старта.
               private fun loop() {
                   while (alive) {
-                      if (pipette != null) { Thread.sleep(30); continue }
-                      try {
-                          tickContact()
-                      } catch (e: Exception) {
-                          lastErr = e.toString()
-                          Thread.sleep(50)
-                      }
+            if (pipette != null) { Thread.sleep(30); continue }
+            try {
+                tickContact()
+            } catch (e: Exception) {
+                lastErr = e.toString()
+                Thread.sleep(50)
+            }
                   }
               }
+
               // [ЗРЕНИЕ] Один кадр: точки цвета зоны + точки, которые двигаются.
               // «Двигается» = пиксель изменился и относительно прошлого, и относительно позапрошлого РАЗНОГО кадра.
               // Кадр считается «тем же», если почти ничего не изменилось (игра обновляет стрелку реже, чем идут кадры).
@@ -1213,24 +792,27 @@ jobs:
                   aTs = n.timestamp
                   aNn = 0; aZn = 0; aHaveE = false; aDistinct = false
                   if (x1 - x0 < 16 || y1 - y0 < 16) return 1
+
                   // шаг выборки: чем больше рамка, тем реже берём точки
                   val area = (x1 - x0).toDouble() * (y1 - y0)
                   val s = max(Tune.STRIDE, ceil(sqrt(area / Tune.MAX_SAMPLES)).toInt())
                   val w = (x1 - x0 + s - 1) / s
                   val h = (y1 - y0 + s - 1) / s
                   if (s != gS || w != gw || h != gh || x0 != gx0 || y0 != gy0) {
-                      gS = s; gw = w; gh = h; gx0 = x0; gy0 = y0
-                      pxCur = IntArray(w * h); pxP1 = IntArray(w * h); pxP2 = IntArray(w * h)
-                      maskG = ByteArray(w * h); blobG = ByteArray(w * h); labG = IntArray(w * h)
-                      histN = 0
+            gS = s; gw = w; gh = h; gx0 = x0; gy0 = y0
+            pxCur = IntArray(w * h); pxP1 = IntArray(w * h); pxP2 = IntArray(w * h)
+            maskG = ByteArray(w * h); blobG = ByteArray(w * h); labG = IntArray(w * h)
+            histN = 0
                   }
                   val need = (x1 - x0) * ps
                   if (rowBuf.size < need) rowBuf = ByteArray(need)
+
                   // окно кружка с меню исключаем: его анимация — не стрелка
                   val ex0 = hudP.x + offX - 6
                   val ey0 = hudP.y + offY - 6
                   val ex1 = hudP.x + hudP.width + offX + 6
                   val ey1 = hudP.y + hudP.height + offY + 6
+
                   val t = max(tol, Tune.MIN_COLOR_TOL)
                   val zr = Color.red(color); val zg = Color.green(color); val zb = Color.blue(color)
                   val mt = Tune.MOTION_T
@@ -1240,68 +822,71 @@ jobs:
                   var nz = 0
                   var changed = 0
                   for (j in 0 until h) {
-                      val y = y0 + j * s
-                      val off = y * rs + x0 * ps
-                      if (off + need > buf.limit()) break
-                      buf.position(off)
-                      buf.get(rowBuf, 0, need)
-                      val inRow = y >= ey0 && y <= ey1
-                      var o = 0
-                      val rowBase = j * w
-                      for (i in 0 until w) {
-                          val x = x0 + i * s
-                          val r = rowBuf[o].toInt() and 255
-                          val g = rowBuf[o + 1].toInt() and 255
-                          val b = rowBuf[o + 2].toInt() and 255
-                          o += s * ps
-                          val idx = rowBase + i
-                          pxCur[idx] = (r shl 16) or (g shl 8) or b
-                          if (inRow && x >= ex0 && x <= ex1) continue
-                          if (abs(r - zr) <= t && abs(g - zg) <= t && abs(b - zb) <= t) {
-                              if (nz < zxs.size) { zxs[nz] = x; zys[nz] = y; nz++ }
-                          }
-                          if (haveHist) {
-                              val q = pxP1[idx]
-                              val d1 = abs(r - ((q shr 16) and 255)) + abs(g - ((q shr 8) and 255)) + abs(b - (q and 255))
-                              if (d1 > mt) {
-                                  changed++
-                                  if (haveHist2) {
-                                      val q2 = pxP2[idx]
-                                      val d2 = abs(r - ((q2 shr 16) and 255)) + abs(g - ((q2 shr 8) and 255)) + abs(b - (q2 and 255))
-                                      if (d2 > mt && nn < Tune.NEEDLE_MAX_PTS) { nxs[nn] = x; nys[nn] = y; nIdx[nn] = idx; nn++ }
-                                  }
-                              }
-                          }
-                      }
+            val y = y0 + j * s
+            val off = y * rs + x0 * ps
+            if (off + need > buf.limit()) break
+            buf.position(off)
+            buf.get(rowBuf, 0, need)
+            val inRow = y >= ey0 && y <= ey1
+            var o = 0
+            val rowBase = j * w
+            for (i in 0 until w) {
+                val x = x0 + i * s
+                val r = rowBuf[o].toInt() and 255
+                val g = rowBuf[o + 1].toInt() and 255
+                val b = rowBuf[o + 2].toInt() and 255
+                o += s * ps
+                val idx = rowBase + i
+                pxCur[idx] = (r shl 16) or (g shl 8) or b
+                if (inRow && x >= ex0 && x <= ex1) continue
+                if (abs(r - zr) <= t && abs(g - zg) <= t && abs(b - zb) <= t) {
+                    if (nz < zxs.size) { zxs[nz] = x; zys[nz] = y; nz++ }
+                }
+                if (haveHist) {
+                    val q = pxP1[idx]
+                    val d1 = abs(r - ((q shr 16) and 255)) + abs(g - ((q shr 8) and 255)) + abs(b - (q and 255))
+                    if (d1 > mt) {
+                        changed++
+                        if (haveHist2) {
+                            val q2 = pxP2[idx]
+                            val d2 = abs(r - ((q2 shr 16) and 255)) + abs(g - ((q2 shr 8) and 255)) + abs(b - (q2 and 255))
+                            if (d2 > mt && nn < Tune.NEEDLE_MAX_PTS) { nxs[nn] = x; nys[nn] = y; nIdx[nn] = idx; nn++ }
+                        }
+                    }
+                }
+            }
                   }
                   aZn = nz
                   aNn = nn
                   val distinct = !haveHist || changed >= Tune.MIN_CHANGED
                   if (distinct) {
-                      val tmp = pxP2; pxP2 = pxP1; pxP1 = pxCur; pxCur = tmp
-                      if (histN < 2) histN++
+            val tmp = pxP2; pxP2 = pxP1; pxP1 = pxCur; pxCur = tmp
+            if (histN < 2) histN++
                   }
+
                   // зона: центр (одиночные пиксели-помехи отбрасываем)
                   if (nz >= Tune.ZONE_MIN_PX) {
-                      var sx = 0L; var sy = 0L
-                      for (i in 0 until nz) { sx += zxs[i]; sy += zys[i] }
-                      var cx = sx.toFloat() / nz
-                      var cy = sy.toFloat() / nz
-                      var sd = 0f
-                      for (i in 0 until nz) sd += hypot(zxs[i] - cx, zys[i] - cy)
-                      val lim = 2f * (sd / nz) + 5f
-                      var sx2 = 0L; var sy2 = 0L; var n2 = 0
-                      for (i in 0 until nz) {
-                          if (hypot(zxs[i] - cx, zys[i] - cy) <= lim) { sx2 += zxs[i]; sy2 += zys[i]; n2++ }
-                      }
-                      if (n2 >= 6) { cx = sx2.toFloat() / n2; cy = sy2.toFloat() / n2 }
-                      aZx = cx; aZy = cy; zLim = lim
+            var sx = 0L; var sy = 0L
+            for (i in 0 until nz) { sx += zxs[i]; sy += zys[i] }
+            var cx = sx.toFloat() / nz
+            var cy = sy.toFloat() / nz
+            var sd = 0f
+            for (i in 0 until nz) sd += hypot(zxs[i] - cx, zys[i] - cy)
+            val lim = 2f * (sd / nz) + 5f
+            var sx2 = 0L; var sy2 = 0L; var n2 = 0
+            for (i in 0 until nz) {
+                if (hypot(zxs[i] - cx, zys[i] - cy) <= lim) { sx2 += zxs[i]; sy2 += zys[i]; n2++ }
+            }
+            if (n2 >= 6) { cx = sx2.toFloat() / n2; cy = sy2.toFloat() / n2 }
+            aZx = cx; aZy = cy; zLim = lim
                   }
+
                   // стрелка: только на кадре, где что-то реально сдвинулось
                   aDistinct = distinct && haveHist2
                   if (distinct && haveHist2 && nn >= Tune.NEEDLE_MIN_PTS && nz >= Tune.ZONE_MIN_PX) analyzeNeedle(nn)
                   1
               }
+
               // [ЗРЕНИЕ] Из точек движения достаём линию стрелки.
               // 1) Широкие пятна (рука-подсказка, вспышки) вырезаются: «ядро» = точка, вокруг которой всё движется.
               // 2) Оставшиеся точки склеиваются в куски; каждый длинный тонкий кусок — кандидат в стрелку.
@@ -1313,44 +898,46 @@ jobs:
                   val w = gw
                   val h = gh
                   val r = Tune.BLOB_R
+
                   for (k in 0 until nn) maskG[nIdx[k]] = 1
                   var cores = 0
                   for (k in 0 until nn) {
-                      val idx = nIdx[k]
-                      val ci = idx % w
-                      val cj = idx / w
-                      if (ci < r || cj < r || ci >= w - r || cj >= h - r) continue
-                      var full = true
-                      var dj = -r
-                      while (dj <= r && full) {
-                          val rb = (cj + dj) * w + ci
-                          var di = -r
-                          while (di <= r) {
-                              if (maskG[rb + di].toInt() == 0) { full = false; break }
-                              di++
-                          }
-                          dj++
-                      }
-                      if (full) { coreList[cores] = idx; cores++ }
+            val idx = nIdx[k]
+            val ci = idx % w
+            val cj = idx / w
+            if (ci < r || cj < r || ci >= w - r || cj >= h - r) continue
+            var full = true
+            var dj = -r
+            while (dj <= r && full) {
+                val rb = (cj + dj) * w + ci
+                var di = -r
+                while (di <= r) {
+                    if (maskG[rb + di].toInt() == 0) { full = false; break }
+                    di++
+                }
+                dj++
+            }
+            if (full) { coreList[cores] = idx; cores++ }
                   }
                   for (c in 0 until cores) {
-                      val idx = coreList[c]
-                      val ci = idx % w
-                      val cj = idx / w
-                      for (dj in -r..r) for (di in -r..r) blobG[(cj + dj) * w + ci + di] = 1
+            val idx = coreList[c]
+            val ci = idx % w
+            val cj = idx / w
+            for (dj in -r..r) for (di in -r..r) blobG[(cj + dj) * w + ci + di] = 1
                   }
                   var tn = 0
                   for (k in 0 until nn) {
-                      if (blobG[nIdx[k]].toInt() == 0) { tnx[tn] = nxs[k]; tny[tn] = nys[k]; tnIdx[tn] = nIdx[k]; tn++ }
+            if (blobG[nIdx[k]].toInt() == 0) { tnx[tn] = nxs[k]; tny[tn] = nys[k]; tnIdx[tn] = nIdx[k]; tn++ }
                   }
                   for (k in 0 until nn) maskG[nIdx[k]] = 0
                   for (c in 0 until cores) {
-                      val idx = coreList[c]
-                      val ci = idx % w
-                      val cj = idx / w
-                      for (dj in -r..r) for (di in -r..r) blobG[(cj + dj) * w + ci + di] = 0
+            val idx = coreList[c]
+            val ci = idx % w
+            val cj = idx / w
+            for (dj in -r..r) for (di in -r..r) blobG[(cj + dj) * w + ci + di] = 0
                   }
                   if (tn < Tune.NEEDLE_MIN_PTS) return
+
                   // куски (связные компоненты); каждый подходящий — кандидат
                   for (k in 0 until tn) labG[tnIdx[k]] = k + 1
                   java.util.Arrays.fill(compId, 0, tn, -1)
@@ -1359,78 +946,80 @@ jobs:
                   var nCand = 0
                   val lr = Tune.LINK_R
                   for (s0 in 0 until tn) {
-                      if (compId[s0] >= 0) continue
-                      val start = ordN
-                      var sp = 0
-                      stackA[sp++] = s0
-                      compId[s0] = nComp
-                      while (sp > 0) {
-                          val p = stackA[--sp]
-                          order[ordN++] = p
-                          val idx = tnIdx[p]
-                          val ci = idx % w
-                          val cj = idx / w
-                          for (dj in -lr..lr) {
-                              val yy = cj + dj
-                              if (yy < 0 || yy >= h) continue
-                              for (di in -lr..lr) {
-                                  val xx = ci + di
-                                  if (xx < 0 || xx >= w) continue
-                                  val l = labG[yy * w + xx]
-                                  if (l > 0 && compId[l - 1] < 0) { compId[l - 1] = nComp; stackA[sp++] = l - 1 }
-                              }
-                          }
-                      }
-                      val cnt = ordN - start
-                      if (cnt >= Tune.NEEDLE_MIN_PTS && nCand < Tune.MAX_CANDS) {
-                          var mx = 0.0; var my = 0.0
-                          for (q in start until ordN) { val p = order[q]; mx += tnx[p]; my += tny[p] }
-                          mx /= cnt; my /= cnt
-                          var sxx = 0.0; var sxy = 0.0; var syy = 0.0
-                          for (q in start until ordN) {
-                              val p = order[q]
-                              val ex = tnx[p] - mx
-                              val ey = tny[p] - my
-                              sxx += ex * ex; sxy += ex * ey; syy += ey * ey
-                          }
-                          sxx /= cnt; sxy /= cnt; syy /= cnt
-                          val half = (sxx + syy) / 2.0
-                          val rr = sqrt(((sxx - syy) / 2.0) * ((sxx - syy) / 2.0) + sxy * sxy)
-                          val l1 = half + rr
-                          val l2 = max(half - rr, 1e-3)
-                          val len = sqrt(12.0 * l1)
-                          if (l1 / l2 >= Tune.NEEDLE_MIN_ELONG && len >= Tune.NEEDLE_MIN_LEN_SAMPLES * gS) {
-                              if (fitComp(start, cnt)) {
-                                  candMx[nCand] = fMx; candMy[nCand] = fMy; candUx[nCand] = fUx; candUy[nCand] = fUy; candLen[nCand] = len
-                                  nCand++
-                              }
-                          }
-                      }
-                      nComp++
+            if (compId[s0] >= 0) continue
+            val start = ordN
+            var sp = 0
+            stackA[sp++] = s0
+            compId[s0] = nComp
+            while (sp > 0) {
+                val p = stackA[--sp]
+                order[ordN++] = p
+                val idx = tnIdx[p]
+                val ci = idx % w
+                val cj = idx / w
+                for (dj in -lr..lr) {
+                    val yy = cj + dj
+                    if (yy < 0 || yy >= h) continue
+                    for (di in -lr..lr) {
+                        val xx = ci + di
+                        if (xx < 0 || xx >= w) continue
+                        val l = labG[yy * w + xx]
+                        if (l > 0 && compId[l - 1] < 0) { compId[l - 1] = nComp; stackA[sp++] = l - 1 }
+                    }
+                }
+            }
+            val cnt = ordN - start
+            if (cnt >= Tune.NEEDLE_MIN_PTS && nCand < Tune.MAX_CANDS) {
+                var mx = 0.0; var my = 0.0
+                for (q in start until ordN) { val p = order[q]; mx += tnx[p]; my += tny[p] }
+                mx /= cnt; my /= cnt
+                var sxx = 0.0; var sxy = 0.0; var syy = 0.0
+                for (q in start until ordN) {
+                    val p = order[q]
+                    val ex = tnx[p] - mx
+                    val ey = tny[p] - my
+                    sxx += ex * ex; sxy += ex * ey; syy += ey * ey
+                }
+                sxx /= cnt; sxy /= cnt; syy /= cnt
+                val half = (sxx + syy) / 2.0
+                val rr = sqrt(((sxx - syy) / 2.0) * ((sxx - syy) / 2.0) + sxy * sxy)
+                val l1 = half + rr
+                val l2 = max(half - rr, 1e-3)
+                val len = sqrt(12.0 * l1)
+                if (l1 / l2 >= Tune.NEEDLE_MIN_ELONG && len >= Tune.NEEDLE_MIN_LEN_SAMPLES * gS) {
+                    if (fitComp(start, cnt)) {
+                        candMx[nCand] = fMx; candMy[nCand] = fMy; candUx[nCand] = fUx; candUy[nCand] = fUy; candLen[nCand] = len
+                        nCand++
+                    }
+                }
+            }
+            nComp++
                   }
                   for (k in 0 until tn) labG[tnIdx[k]] = 0
                   if (nCand == 0) return
+
                   if (!pivOk) {
-                      // ось ещё не известна: копим линии самых длинных кандидатов
-                      var li = 0
-                      for (c in 1 until nCand) if (candLen[c] > candLen[li]) li = c
-                      pivotLearn(candMx[li], candMy[li], candUx[li], candUy[li])
-                      return
+            // ось ещё не известна: копим линии самых длинных кандидатов
+            var li = 0
+            for (c in 1 until nCand) if (candLen[c] > candLen[li]) li = c
+            pivotLearn(candMx[li], candMy[li], candUx[li], candUy[li])
+            return
                   }
                   // ось известна: стрелка — самый длинный кандидат, линия которого проходит через ось
                   var bi = -1
                   var bl = 0.0
                   for (c in 0 until nCand) {
-                      val dist = abs((pivX - candMx[c]) * (-candUy[c]) + (pivY - candMy[c]) * candUx[c])
-                      if (dist > Tune.PIVOT_GATE_PX) continue
-                      if (candLen[c] > bl) { bl = candLen[c]; bi = c }
+            val dist = abs((pivX - candMx[c]) * (-candUy[c]) + (pivY - candMy[c]) * candUx[c])
+            if (dist > Tune.PIVOT_GATE_PX) continue
+            if (candLen[c] > bl) { bl = candLen[c]; bi = c }
                   }
                   if (bi < 0) {
-                      pivRej++
-                      if (pivRej >= Tune.PIVOT_LOST_REJECTS) { pivOk = false; plN = 0; pivRej = 0 }
-                      return
+            pivRej++
+            if (pivRej >= Tune.PIVOT_LOST_REJECTS) { pivOk = false; plN = 0; pivRej = 0 }
+            return
                   }
                   pivRej = 0
+
                   // направление линии: от оси наружу (по оси знак определён однозначно, «перевёрнутых» линий не бывает)
                   val lx = candMx[bi]
                   val ly = candMy[bi]
@@ -1443,142 +1032,150 @@ jobs:
                   while (rel > 180.0) rel -= 360.0
                   while (rel <= -180.0) rel += 360.0
                   aRel = rel.toFloat()
+
                   // полуширина зоны в градусах: угловой размах точек зоны вокруг оси
                   var amin = 1e9
                   var amax = -1e9
                   val stp = max(1, aZn / 400)
                   var zi = 0
                   while (zi < aZn) {
-                      if (hypot(zxs[zi] - aZx, zys[zi] - aZy) <= zLim) {
-                          var a = Math.toDegrees(atan2(zxs[zi] - pivX, -(zys[zi] - pivY))) - phi
-                          while (a > 180.0) a -= 360.0
-                          while (a <= -180.0) a += 360.0
-                          if (a < amin) amin = a
-                          if (a > amax) amax = a
-                      }
-                      zi += stp
+            if (hypot(zxs[zi] - aZx, zys[zi] - aZy) <= zLim) {
+                var a = Math.toDegrees(atan2(zxs[zi] - pivX, -(zys[zi] - pivY))) - phi
+                while (a > 180.0) a -= 360.0
+                while (a <= -180.0) a += 360.0
+                if (a < amin) amin = a
+                if (a > amax) amax = a
+            }
+            zi += stp
                   }
                   if (amax > amin) {
-                      aHalfDeg = ((amax - amin) / 2.0).toFloat().coerceIn(1f, 40f)
-                      halfSm = if (halfN == 0) aHalfDeg else halfSm + 0.15f * (aHalfDeg - halfSm)
-                      halfN++
-                      if (halfN >= 4) zoneLvl = levelFromHalf(halfSm)
+            aHalfDeg = ((amax - amin) / 2.0).toFloat().coerceIn(1f, 40f)
+            halfSm = if (halfN == 0) aHalfDeg else halfSm + 0.15f * (aHalfDeg - halfSm)
+            halfN++
+            if (halfN >= 4) zoneLvl = levelFromHalf(halfSm)
                   }
                   lnMx = lx; lnMy = ly; lnUx = ux; lnUy = uy; lnNs = System.nanoTime()
                   aHaveE = true
               }
+
               // Линия по куску точек: два прохода, второй без выбросов. Результат — в fMx, fMy, fUx, fUy.
               private fun fitComp(start: Int, cnt: Int): Boolean {
                   val lim = max(3.0, 0.012 * min(fw, fh)) + gS * 0.5
                   var mx = 0.0; var my = 0.0; var ux = 0.0; var uy = -1.0; var kept = cnt
                   for (pass in 0..1) {
-                      var sx = 0.0; var sy = 0.0; var c = 0
-                      for (q in start until start + cnt) {
-                          val p = order[q]
-                          if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
-                          sx += tnx[p]; sy += tny[p]; c++
-                      }
-                      if (c < Tune.NEEDLE_MIN_PTS) return false
-                      val m2x = sx / c
-                      val m2y = sy / c
-                      var sxx = 0.0; var sxy = 0.0; var syy = 0.0
-                      for (q in start until start + cnt) {
-                          val p = order[q]
-                          if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
-                          val ex = tnx[p] - m2x
-                          val ey = tny[p] - m2y
-                          sxx += ex * ex; sxy += ex * ey; syy += ey * ey
-                      }
-                      val a = 0.5 * atan2(2.0 * sxy, sxx - syy)
-                      mx = m2x; my = m2y; ux = cos(a); uy = sin(a); kept = c
+            var sx = 0.0; var sy = 0.0; var c = 0
+            for (q in start until start + cnt) {
+                val p = order[q]
+                if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
+                sx += tnx[p]; sy += tny[p]; c++
+            }
+            if (c < Tune.NEEDLE_MIN_PTS) return false
+            val m2x = sx / c
+            val m2y = sy / c
+            var sxx = 0.0; var sxy = 0.0; var syy = 0.0
+            for (q in start until start + cnt) {
+                val p = order[q]
+                if (pass == 1 && abs((tnx[p] - mx) * uy - (tny[p] - my) * ux) > lim) continue
+                val ex = tnx[p] - m2x
+                val ey = tny[p] - m2y
+                sxx += ex * ex; sxy += ex * ey; syy += ey * ey
+            }
+            val a = 0.5 * atan2(2.0 * sxy, sxx - syy)
+            mx = m2x; my = m2y; ux = cos(a); uy = sin(a); kept = c
                   }
                   if (kept < cnt * 0.8) return false
                   fMx = mx; fMy = my; fUx = ux; fUy = uy
                   return true
               }
+
               // [ОСЬ КАЧАНИЯ] Все положения стрелки — это прямые, пересекающиеся в одной точке (оси). Копим линии и, когда стрелка
               // качнулась достаточно, находим эту точку методом наименьших квадратов, отбрасывая линии-выбросы.
               private fun pivotLearn(mx: Double, my: Double, ux: Double, uy: Double) {
                   if (plN == plMx.size) {
-                      for (i in 1 until plN) { plMx[i - 1] = plMx[i]; plMy[i - 1] = plMy[i]; plUx[i - 1] = plUx[i]; plUy[i - 1] = plUy[i] }
-                      plN--
+            for (i in 1 until plN) { plMx[i - 1] = plMx[i]; plMy[i - 1] = plMy[i]; plUx[i - 1] = plUx[i]; plUy[i - 1] = plUy[i] }
+            plN--
                   }
                   plMx[plN] = mx; plMy[plN] = my; plUx[plN] = ux; plUy[plN] = uy; plN++
                   if (plN < Tune.PIVOT_MIN_LINES || plN % 5 != 0) return
+
                   // разброс направлений линий (по модулю 180°): ось можно найти, только когда стрелка уже заметно качнулась
                   val ang = DoubleArray(plN)
                   for (i in 0 until plN) {
-                      var a = Math.toDegrees(atan2(plUy[i], plUx[i]))
-                      if (a < 0.0) a += 180.0
-                      if (a >= 180.0) a -= 180.0
-                      ang[i] = a
+            var a = Math.toDegrees(atan2(plUy[i], plUx[i]))
+            if (a < 0.0) a += 180.0
+            if (a >= 180.0) a -= 180.0
+            ang[i] = a
                   }
                   ang.sort()
                   var maxGap = ang[0] + 180.0 - ang[plN - 1]
                   for (i in 1 until plN) maxGap = max(maxGap, ang[i] - ang[i - 1])
                   if (180.0 - maxGap < Tune.PIVOT_MIN_SPREAD_DEG) return
+
                   val keep = BooleanArray(plN) { true }
                   val res = DoubleArray(plN)
                   var cnt = plN
                   var px = 0.0
                   var py = 0.0
                   for (iter in 0 until 4) {
-                      var sxx = 0.0; var sxy = 0.0; var syy = 0.0; var bpx = 0.0; var bpy = 0.0
-                      for (i in 0 until plN) {
-                          if (!keep[i]) continue
-                          val nx = -plUy[i]
-                          val ny = plUx[i]
-                          val b = nx * plMx[i] + ny * plMy[i]
-                          sxx += nx * nx; sxy += nx * ny; syy += ny * ny; bpx += nx * b; bpy += ny * b
-                      }
-                      val det = sxx * syy - sxy * sxy
-                      if (det < 1e-6 * cnt * cnt) return
-                      px = (syy * bpx - sxy * bpy) / det
-                      py = (sxx * bpy - sxy * bpx) / det
-                      for (i in 0 until plN) res[i] = abs((-plUy[i]) * (px - plMx[i]) + plUx[i] * (py - plMy[i]))
-                      if (iter == 3) break
-                      val tmp = DoubleArray(cnt)
-                      var q = 0
-                      for (i in 0 until plN) if (keep[i]) { tmp[q] = res[i]; q++ }
-                      tmp.sort()
-                      val lim = max(2.5, 2.0 * tmp[cnt / 2])
-                      var nc = 0
-                      for (i in 0 until plN) {
-                          if (keep[i] && res[i] > lim) keep[i] = false
-                          if (keep[i]) nc++
-                      }
-                      if (nc < 12) return
-                      cnt = nc
+            var sxx = 0.0; var sxy = 0.0; var syy = 0.0; var bpx = 0.0; var bpy = 0.0
+            for (i in 0 until plN) {
+                if (!keep[i]) continue
+                val nx = -plUy[i]
+                val ny = plUx[i]
+                val b = nx * plMx[i] + ny * plMy[i]
+                sxx += nx * nx; sxy += nx * ny; syy += ny * ny; bpx += nx * b; bpy += ny * b
+            }
+            val det = sxx * syy - sxy * sxy
+            if (det < 1e-6 * cnt * cnt) return
+            px = (syy * bpx - sxy * bpy) / det
+            py = (sxx * bpy - sxy * bpx) / det
+            for (i in 0 until plN) res[i] = abs((-plUy[i]) * (px - plMx[i]) + plUx[i] * (py - plMy[i]))
+            if (iter == 3) break
+            val tmp = DoubleArray(cnt)
+            var q = 0
+            for (i in 0 until plN) if (keep[i]) { tmp[q] = res[i]; q++ }
+            tmp.sort()
+            val lim = max(2.5, 2.0 * tmp[cnt / 2])
+            var nc = 0
+            for (i in 0 until plN) {
+                if (keep[i] && res[i] > lim) keep[i] = false
+                if (keep[i]) nc++
+            }
+            if (nc < 12) return
+            cnt = nc
                   }
                   val fin = DoubleArray(cnt)
                   var q2 = 0
                   for (i in 0 until plN) if (keep[i]) { fin[q2] = res[i]; q2++ }
                   fin.sort()
                   if (cnt >= 12 && fin[cnt / 2] <= 3.0) {
-                      pivX = px; pivY = py; pivOk = true; plN = 0; pivRej = 0
-                      if (running) lg("PIVOT", "x=${f1(px)} y=${f1(py)} lines=$cnt res_med=${f1(fin[cnt / 2])}")
+            pivX = px; pivY = py; pivOk = true; plN = 0; pivRej = 0
+            if (running) lg("PIVOT", "x=${f1(px)} y=${f1(py)} lines=$cnt res_med=${f1(fin[cnt / 2])}")
                   }
               }
+
               // [ТРАЕКТОРИЯ] Забываем текущий проход стрелки (после прыжка, нового раунда или пропажи стрелки).
               private fun resetSweep() {
                   tkN = 0; swDir = 0; lastTh = Float.NaN; lateNoted = false; tickRej = 0
               }
+
               // Новый раунд (попали): стрелка ускорилась. Находим, какая это скорость из пяти, и ждём следующую.
               private fun newRound() {
                   val c = if (omegaN > 0) omega else omegaPrior
                   var li = -1
                   var bd = 1f
-                  if (c > 0f) for (i in Lv.SPEED.indices) {
-                      val d = abs(c - Lv.SPEED[i]) / Lv.SPEED[i]
-                      if (d < bd) { bd = d; li = i }
+                  if (c > 0f) for (i in Tune.SPEED_DEG_S.indices) {
+            val d = abs(c - Tune.SPEED_DEG_S[i]) / Tune.SPEED_DEG_S[i]
+            if (d < bd) { bd = d; li = i }
                   }
-                  omegaPrior = if (li >= 0 && bd < 0.12f) Lv.SPEED[min(li + 1, Lv.SPEED.size - 1)]
-                      else if (c > 0f) c * 1.15f else 0f
+                  omegaPrior = if (li >= 0 && bd < 0.12f) Tune.SPEED_DEG_S[min(li + 1, Tune.SPEED_DEG_S.size - 1)]
+            else if (c > 0f) c * 1.15f else 0f
                   if (running) lg("ROUND", "from_w=${f1(c.toDouble())} level_by_speed=${li + 1} prior=${f1(omegaPrior.toDouble())}")
                   omega = 0f; omegaN = 0; omegaRej = 0
                   zoneReset()
                   resetSweep()
               }
+
               private fun startRun() {
                   waitChange = false; blockUntilNs = 0L; calibPending = false
                   clicks = 0; tapOk = 0; tapFail = 0; hits = 0; misses = 0; skippedLate = 0
@@ -1592,19 +1189,14 @@ jobs:
                   runStartWall = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
                   logSaved = false
                   lg("START", "wall=$runStartWall lead=$leadMs tol=$tol")
-                  stealTaps = 0
-                  for (m in sel.commit(false)) lg("VARIANTS", m)
-                  lg("VARIANTS", Grid.summary())
-                  val act = StringBuilder("active:")
-                  for (l in 0 until Lv.N) act.append(" L${l + 1}=").append(sel.descId(sel.active[l], l))
-                  lg("VARIANTS", act.toString())
-                  lg("VARIANTS", "tickOk=${sel.tickOk} (${sel.tickNote}) lat_med=${f1(sel.latMed)} lat_sd=${f1(sel.latSd)} n=${sel.latN} passes_total=${sel.passes.size}")
               }
+
               private fun touchNow(nowNs: Long) {
                   contactUntilNs = nowNs + 220_000_000L
                   ui.post { bubble.invalidate() }
                   ui.postDelayed({ bubble.invalidate() }, 240)
               }
+
               // [ТРАЕКТОРИЯ + РАЗВОРОТ + СКОРОСТЬ + КАСАНИЕ]
               // Вызывается для каждой найденной линии стрелки; rel — угол стрелки относительно зоны (0 = на зоне).
               //  - стрелки не было видно дольше GAP_RESET_MS или угол прыгнул -> новый проход
@@ -1615,84 +1207,117 @@ jobs:
               private fun trackTick(frameNs: Long, rel: Float, nowNs: Long) {
                   if (!lastTh.isNaN() && (nowNs - lastTickNs) / 1e6 > Tune.GAP_RESET_MS) resetSweep()
                   if (!lastTh.isNaN()) {
-                      val d = rel - lastTh
-                      if (abs(d) < Tune.DUP_DEG) return
-                      if (abs(d) > Tune.JUMP_DEG) {
-                          resetSweep()
-                      } else {
-                          val dir = if (d > 0f) 1 else -1
-                          var accept = true
-                          if (omegaN > 0 && swDir == dir && tkN >= 2) {
-                              val pred = tkA[tkN - 1] + swDir * omega * ((frameNs - tkT[tkN - 1]) / 1e9f)
-                              if (abs(rel - pred) > Tune.TICK_GATE_DEG) {
-                                  tickRej++
-                                  if (tickRej < 3) return
-                                  resetSweep()
-                                  accept = false
-                              } else {
-                                  tickRej = 0
-                              }
-                          }
-                          if (accept) {
-                              if (swDir != 0 && dir != swDir) { tkN = 0; turns++; lateNoted = false }
-                              swDir = dir
-                              if (lastTh * rel <= 0f) {
-                                  touchNow(nowNs)
-                                  if (running) {
-                                      crossN++
-                                      lg("CROSS", "w=${f1(omega.toDouble())} rel=${f1(rel.toDouble())} dir=$swDir " +
-                                          "ready=${if (omegaN > 0 || omegaPrior > 0f) 1 else 0} blocked=${if (nowNs < blockUntilNs) 1 else 0}")
-                                  }
-                              }
-                          }
-                      }
+            val d = rel - lastTh
+            if (abs(d) < Tune.DUP_DEG) return
+            if (abs(d) > Tune.JUMP_DEG) {
+                resetSweep()
+            } else {
+                val dir = if (d > 0f) 1 else -1
+                var accept = true
+                if (omegaN > 0 && swDir == dir && tkN >= 2) {
+                    val pred = tkA[tkN - 1] + swDir * omega * ((frameNs - tkT[tkN - 1]) / 1e9f)
+                    if (abs(rel - pred) > Tune.TICK_GATE_DEG) {
+                        tickRej++
+                        if (tickRej < 3) return
+                        resetSweep()
+                        accept = false
+                    } else {
+                        tickRej = 0
+                    }
+                }
+                if (accept) {
+                    if (swDir != 0 && dir != swDir) { tkN = 0; turns++; lateNoted = false }
+                    swDir = dir
+                    if (lastTh * rel <= 0f) {
+                        touchNow(nowNs)
+                        if (running) {
+                            crossN++
+                            lg("CROSS", "w=${f1(omega.toDouble())} rel=${f1(rel.toDouble())} dir=$swDir " +
+                                "ready=${if (omegaN > 0 || omegaPrior > 0f) 1 else 0} blocked=${if (nowNs < blockUntilNs) 1 else 0}")
+                        }
+                    }
+                }
+            }
                   }
                   if (abs(rel) <= aHalfDeg) touchNow(nowNs)
                   lastTh = rel; lastTickNs = nowNs; lastTickTh = rel
                   if (tkN == tkT.size) {
-                      for (i in 1 until tkT.size) { tkT[i - 1] = tkT[i]; tkA[i - 1] = tkA[i] }
-                      tkN--
+            for (i in 1 until tkT.size) { tkT[i - 1] = tkT[i]; tkA[i - 1] = tkA[i] }
+            tkN--
                   }
                   tkT[tkN] = frameNs; tkA[tkN] = rel; tkN++
+
                   if (tkN >= Tune.REGRESS_MIN_TICKS) {
-                      val k = min(tkN, 6)
-                      val s0 = tkN - k
-                      var mt = 0.0; var ma = 0.0
-                      for (i in 0 until k) { mt += tkT[s0 + i]; ma += tkA[s0 + i] }
-                      mt /= k; ma /= k
-                      var num = 0.0; var den = 0.0
-                      for (i in 0 until k) {
-                          val dt = (tkT[s0 + i] - mt) / 1e9
-                          num += dt * (tkA[s0 + i] - ma); den += dt * dt
-                      }
-                      if (den > 0.0) {
-                          val m = abs(num / den).toFloat()
-                          if (m >= Tune.OMEGA_MIN_DEG_S) {
-                              if (omegaN == 0) {
-                                  omega = if (omegaPrior > 0f && abs(m - omegaPrior) < 0.5f * omegaPrior) 0.5f * omegaPrior + 0.5f * m else m
-                                  omegaN++; omegaRej = 0
-                              } else if (abs(m - omega) < Tune.OMEGA_OUTLIER * omega) {
-                                  omega += (Tune.OMEGA_EMA * (m - omega)).toFloat()
-                                  omegaN++; omegaRej = 0
-                              } else if (++omegaRej >= 3) {
-                                  omega = m; omegaN = 1; omegaRej = 0   // скорость реально сменилась
-                              }
-                          }
-                      }
+            val k = min(tkN, 6)
+            val s0 = tkN - k
+            var mt = 0.0; var ma = 0.0
+            for (i in 0 until k) { mt += tkT[s0 + i]; ma += tkA[s0 + i] }
+            mt /= k; ma /= k
+            var num = 0.0; var den = 0.0
+            for (i in 0 until k) {
+                val dt = (tkT[s0 + i] - mt) / 1e9
+                num += dt * (tkA[s0 + i] - ma); den += dt * dt
+            }
+            if (den > 0.0) {
+                val m = abs(num / den).toFloat()
+                if (m >= Tune.OMEGA_MIN_DEG_S) {
+                    if (omegaN == 0) {
+                        omega = if (omegaPrior > 0f && abs(m - omegaPrior) < 0.5f * omegaPrior) 0.5f * omegaPrior + 0.5f * m else m
+                        omegaN++; omegaRej = 0
+                    } else if (abs(m - omega) < Tune.OMEGA_OUTLIER * omega) {
+                        omega += (Tune.OMEGA_EMA * (m - omega)).toFloat()
+                        omegaN++; omegaRej = 0
+                    } else if (++omegaRej >= 3) {
+                        omega = m; omegaN = 1; omegaRej = 0   // скорость реально сменилась
+                    }
+                }
+            }
                   }
               }
-              // Уровень (0..7) по ширине зоны и, когда уже измерена, по скорости стрелки; -1, если не похож ни на один уровень.
-              private fun levelFromHalf(h: Float): Int = Lv.match(h, if (omegaN >= 3) omega else 0f)
+
+              // Уровень скорости (0..4) по ширине зоны; -1, если ширина не похожа ни на один уровень.
+              private fun levelFromHalf(h: Float): Int {
+                  var best = -1
+                  var bd = Tune.LEVEL_TOL_DEG
+                  for (i in Tune.HALF_DEG.indices) {
+            val d = abs(h - Tune.HALF_DEG[i])
+            if (d < bd) { bd = d; best = i }
+                  }
+                  return best
+              }
+
               // Зона сменилась или пропала: ширину и уровень определяем заново.
               private fun zoneReset() { halfN = 0; zoneLvl = -1 }
+
+              // Скорость стрелки для расчёта. Скорости в игре строго по уровням, поэтому, как только по ширине зоны известен уровень,
+              // берём табличную скорость (до первого шага стрелки) и подтягиваем измеренную к ней, если они близки.
+              private fun currentOmega(): Float {
+                  // 4-й и 5-й уровни имеют одинаковую ширину зоны, поэтому по ней они не различимы: тогда табличная скорость — та из двух,
+                  // что ближе к измеренной (или к догадке из прошлого раунда)
+                  var tbl = if (zoneLvl >= 0) Tune.SPEED_DEG_S[zoneLvl] else 0f
+                  if (zoneLvl == 3) {
+                      val ref = if (omegaN > 0) omega else omegaPrior
+                      val a = Tune.SPEED_DEG_S[3]
+                      val b = Tune.SPEED_DEG_S[4]
+                      tbl = if (ref <= 0f) (a + b) / 2f else if (abs(ref - a) <= abs(ref - b)) a else b
+                  }
+                  if (omegaN > 0) {
+            if (tbl > 0f && abs(omega - tbl) < Tune.OMEGA_SNAP_FRAC * tbl)
+                return Tune.OMEGA_SNAP_W * tbl + (1f - Tune.OMEGA_SNAP_W) * omega
+            return omega
+                  }
+                  return if (tbl > 0f) tbl else omegaPrior
+              }
+
               // точное ожидание до момента нажатия (сон до последних 3 мс, дальше активное ожидание)
               private fun waitUntil(tNs: Long) {
                   while (running) {
-                      val rem = tNs - System.nanoTime()
-                      if (rem <= 0L) return
-                      if (rem > 3_000_000L) Thread.sleep(1) else Thread.yield()
+            val rem = tNs - System.nanoTime()
+            if (rem <= 0L) return
+            if (rem > 3_000_000L) Thread.sleep(1) else Thread.yield()
                   }
               }
+
               private fun tickContact() {
                   if (analyzeFrame() == 0) { Thread.sleep(1); return }
                   val nowNs = System.nanoTime()
@@ -1700,274 +1325,225 @@ jobs:
                   seenZ = zoneNow
                   // время кадра (если часы кадра и System.nanoTime не совпали — берём текущее)
                   val frameNs = if (aTs > 0 && abs(nowNs - aTs) < 500_000_000L) aTs else nowNs
+
                   // зона прыгнула или пропала -> новый раунд: старая траектория и направление на зону не нужны
                   if (zoneNow && prevZx >= 0f && hypot(aZx - prevZx, aZy - prevZy) > 30f) {
-                      resetSweep(); zoneReset()
-                      if (running) lg("ZONE", "moved x=${aZx.toInt()} y=${aZy.toInt()}")
+            resetSweep(); zoneReset()
+            if (running) lg("ZONE", "moved x=${aZx.toInt()} y=${aZy.toInt()}")
                   }
                   if (zoneNow) {
-                      if (prevZx < 0f && running) lg("ZONE", "found x=${aZx.toInt()} y=${aZy.toInt()} samples=$aZn")
-                      prevZx = aZx; prevZy = aZy
+            if (prevZx < 0f && running) lg("ZONE", "found x=${aZx.toInt()} y=${aZy.toInt()} samples=$aZn")
+            prevZx = aZx; prevZy = aZy
                   } else {
-                      if (prevZx >= 0f && running) lg("ZONE", "lost")
-                      prevZx = -1f; resetSweep(); zoneReset()
+            if (prevZx >= 0f && running) lg("ZONE", "lost")
+            prevZx = -1f; resetSweep(); zoneReset()
                   }
+
                   framesAll++
                   if (aDistinct) { framesDist++; winDist++ }
                   val haveE = aHaveE
                   if (haveE) { framesLine++; winLine++; lastLineNs = nowNs; trackTick(frameNs, aRel, nowNs) }
                   if (haveE && running && !snapLineDone) { snapLineDone = true; saveSnap("line") }
                   if (running && nowNs - lastStatNs > Tune.STAT_EVERY_MS * 1_000_000L) {
-                      if (lastStatNs != 0L) lg("STAT", "distinct=$winDist lines=$winLine zone=${if (zoneNow) 1 else 0} w=${f1(omega.toDouble())} lvl=${zoneLvl + 1} half=${f1(halfSm.toDouble())} piv=${if (pivOk) 1 else 0} lead=$leadMs")
-                      lastStatNs = nowNs; winDist = 0; winLine = 0
+            if (lastStatNs != 0L) lg("STAT", "distinct=$winDist lines=$winLine zone=${if (zoneNow) 1 else 0} w=${f1(omega.toDouble())} lvl=${zoneLvl + 1} half=${f1(halfSm.toDouble())} piv=${if (pivOk) 1 else 0} lead=$leadMs")
+            lastStatNs = nowNs; winDist = 0; winLine = 0
                   }
+
                   // лампочки на кружке: загораются сразу, как только изменилось
                   val lN = nowNs - lastLineNs < 150_000_000L
                   val lC = nowNs < contactUntilNs
                   if ((lN != lampN || zoneNow != lampZ || lC != lampC) && nowNs - lampNs > 30_000_000L) {
-                      lampN = lN; lampZ = zoneNow; lampC = lC; lampNs = nowNs
-                      ui.post { bubble.invalidate() }
-                      if (lN) ui.postDelayed({ bubble.invalidate() }, 180)
+            lampN = lN; lampZ = zoneNow; lampC = lC; lampNs = nowNs
+            ui.post { bubble.invalidate() }
+            if (lN) ui.postDelayed({ bubble.invalidate() }, 180)
                   }
+
                   if (!running) return    // режим наблюдения: лампочки и вспышки работают, нажатий нет
+
                   // самонастройка: после нажатия стрелка замирает; по месту остановки уточняем упреждение
                   if (calibPending) {
-                      val dtMs = (nowNs - fireNs) / 1e6
-                      if (dtMs > 900 || !zoneNow) {
-                          calibPending = false
-                          lg("NOSTOP", "dt_ms=${f1(dtMs)} zone=${if (zoneNow) 1 else 0}")
-                      } else if (dtMs > 60 && (nowNs - lastTickNs) / 1e6 >= Tune.CAL_STILL_MS && lastTickNs >= fireNs - 40_000_000L) {
-                          calibPending = false
-                          if (fireOmega >= Tune.OMEGA_MIN_DEG_S && !lastTickTh.isNaN()) {
-                              // early > 0: стрелка остановилась ДО центра зоны -> нажали рано -> упреждение уменьшить
-                              val early = -lastTickTh * fireDir
-                              val errMs = early / fireOmega * 1000.0
-                              val inside = if (abs(lastTickTh) <= aHalfDeg) 1 else 0
-                              val before = leadMs
-                              var applied = 0
-                              if (abs(errMs) < Tune.CAL_MAX_ERR_MS) {
-                                  synchronized(stopErrs) { stopErrs.add(errMs) }
-                                  calErrs[calErrN % calErrs.size] = errMs.toInt(); calErrN++
-                                  if (Tune.CAL_GAIN > 0.0 && !fireTrusted) {
-                                      val first = calN < Tune.CAL_FIRST_N
-                                      val g = if (first) Tune.CAL_GAIN_FIRST else Tune.CAL_GAIN
-                                      val cap = if (first) Tune.CAL_STEP_FIRST_MS else Tune.CAL_STEP_MS
-                                      // одна остановка шумит (дрожание нажатия), поэтому дальше берём середину трёх последних
-                                      val useErr = if (first) errMs else synchronized(stopErrs) {
-                                          val k = min(3, stopErrs.size)
-                                          val a = DoubleArray(k) { stopErrs[stopErrs.size - k + it] }
-                                          a.sort()
-                                          a[k / 2]
-                                      }
-                                      calN++
-                                      val step = (useErr * g).coerceIn(-cap, cap)
-                                      val lo = max(0, leadBase - Tune.LEAD_CAL_SPAN_MS)
-                                      val hi = min(Tune.LEAD_MAX_MS, leadBase + Tune.LEAD_CAL_SPAN_MS)
-                                      leadMs = (leadMs - step).toInt().coerceIn(lo, hi)
-                                      save()
-                                      applied = 1
-                                  }
-                              }
-                              val stopS = lastTickTh.toDouble() * fireDir
-                              val cp = curPass
-                              if (cp != null && abs(errMs) < Tune.CAL_MAX_ERR_MS) {
-                                  cp.stopS = stopS.toFloat()
-                                  cp.stopDt = (lastTickNs - fireCallNs) / 1e6
-                                  cp.valid = true
-                                  sel.addPass(cp)
-                              }
-                              lg("STOP", "dt_ms=${f1((lastTickNs - fireNs) / 1e6)} rel=${f1(lastTickTh.toDouble())} inside=$inside " +
-                                  "half_deg=${f1(aHalfDeg.toDouble())} early_deg=${f1(early.toDouble())} " +
-                                  "err_ms=${f1(errMs)} lead=$before->$leadMs applied=$applied " +
-                                  "s=${f1(stopS)} pred_s=${f1(firePredS)} pred_miss_deg=${f1(stopS - firePredS)} " +
-                                  "stop_dt_ms=${f1((lastTickNs - fireCallNs) / 1e6)} var=${curV?.desc()} trusted=${if (fireTrusted) 1 else 0}")
-                          }
-                      }
+            val dtMs = (nowNs - fireNs) / 1e6
+            if (dtMs > 900 || !zoneNow) {
+                calibPending = false
+                lg("NOSTOP", "dt_ms=${f1(dtMs)} zone=${if (zoneNow) 1 else 0}")
+            } else if (dtMs > 60 && (nowNs - lastTickNs) / 1e6 >= Tune.CAL_STILL_MS && lastTickNs >= fireNs - 40_000_000L) {
+                calibPending = false
+                if (fireOmega >= Tune.OMEGA_MIN_DEG_S && !lastTickTh.isNaN()) {
+                    // early > 0: стрелка остановилась ДО центра зоны -> нажали рано -> упреждение уменьшить
+                    val early = -lastTickTh * fireDir
+                    val errMs = early / fireOmega * 1000.0
+                    val inside = if (abs(lastTickTh) <= aHalfDeg) 1 else 0
+                    val before = leadMs
+                    var applied = 0
+                    if (abs(errMs) < Tune.CAL_MAX_ERR_MS) {
+                        synchronized(stopErrs) { stopErrs.add(errMs) }
+                        calErrs[calErrN % calErrs.size] = errMs.toInt(); calErrN++
+                        if (Tune.CAL_GAIN > 0.0) {
+                            val first = calN < Tune.CAL_FIRST_N
+                            val g = if (first) Tune.CAL_GAIN_FIRST else Tune.CAL_GAIN
+                            val cap = if (first) Tune.CAL_STEP_FIRST_MS else Tune.CAL_STEP_MS
+                            // одна остановка шумит (дрожание нажатия), поэтому дальше берём середину трёх последних
+                            val useErr = if (first) errMs else synchronized(stopErrs) {
+                                val k = min(3, stopErrs.size)
+                                val a = DoubleArray(k) { stopErrs[stopErrs.size - k + it] }
+                                a.sort()
+                                a[k / 2]
+                            }
+                            calN++
+                            val step = (useErr * g).coerceIn(-cap, cap)
+                            val lo = max(0, leadBase - Tune.LEAD_CAL_SPAN_MS)
+                            val hi = min(Tune.LEAD_MAX_MS, leadBase + Tune.LEAD_CAL_SPAN_MS)
+                            leadMs = (leadMs - step).toInt().coerceIn(lo, hi)
+                            save()
+                            applied = 1
+                        }
+                    }
+                    lg("STOP", "dt_ms=${f1((lastTickNs - fireNs) / 1e6)} rel=${f1(lastTickTh.toDouble())} inside=$inside " +
+                        "half_deg=${f1(aHalfDeg.toDouble())} early_deg=${f1(early.toDouble())} " +
+                        "err_ms=${f1(errMs)} lead=$before->$leadMs applied=$applied")
+                }
+            }
                   }
+
                   // после нажатия ждём: зона сменилась (попали) или стрелка бежит дальше (промах)
                   if (waitChange) {
-                      val moved = zoneNow && hypot(aZx - lastZx, aZy - lastZy) > 25f
-                      val dtMs = (nowNs - fireNs) / 1e6
-                      val stillRunning = dtMs > Tune.MISS_AFTER_MS && (nowNs - lastTickNs) / 1e6 < 100
-                      if (!zoneNow || moved) {
-                          hits++
-                          lg("HIT", "n=$hits dt_ms=${f1(dtMs)}")
-                          waitChange = false
-                          curPass?.let { it.hit = 1; sel.outcome(it.lvl, true)?.let { m -> lg("VARIANTS", m) } }
-                          newRound()
-                      } else if (stillRunning) {
-                          misses++
-                          lg("MISS", "n=$misses dt_ms=${f1(dtMs)}")
-                          waitChange = false
-                          curPass?.let { it.hit = 0; sel.outcome(it.lvl, false)?.let { m -> lg("VARIANTS", m) } }
-                          stealTaps = 0
-                          finishSteal(null)
-                      } else if (dtMs > 3000) {
-                          lg("TIMEOUT", "dt_ms=${f1(dtMs)}")
-                          waitChange = false; resetSweep()
-                      } else return
+            val moved = zoneNow && hypot(aZx - lastZx, aZy - lastZy) > 25f
+            val dtMs = (nowNs - fireNs) / 1e6
+            val stillRunning = dtMs > Tune.MISS_AFTER_MS && (nowNs - lastTickNs) / 1e6 < 100
+            if (!zoneNow || moved) {
+                hits++
+                lg("HIT", "n=$hits dt_ms=${f1(dtMs)}")
+                waitChange = false
+                newRound()
+            } else if (stillRunning) {
+                misses++
+                lg("MISS", "n=$misses dt_ms=${f1(dtMs)}")
+                waitChange = false
+            } else if (dtMs > 3000) {
+                lg("TIMEOUT", "dt_ms=${f1(dtMs)}")
+                waitChange = false; resetSweep()
+            } else return
                   }
                   if (nowNs < blockUntilNs) return
+
                   // [ПРОГНОЗ] нужны: ось качания, скорость, пара шагов после разворота
                   if (!pivOk || swDir == 0 || tkN < Tune.SWEEP_MIN_TICKS) return
                   if ((nowNs - lastTickNs) / 1e6 > Tune.STALE_MS) return
-                  // вариант настроек для уровня (опознан по ширине зоны и скорости; если не опознан, берём ближайший уровень и измеренные значения)
-                  val vl = if (zoneLvl >= 0) zoneLvl else Lv.nearest(if (halfN > 0) halfSm else aHalfDeg, if (omegaN >= 3) omega else 0f)
-                  val v = sel.variantFor(vl, leadBase)
-                  val tbl = if (zoneLvl >= 0) Lv.SPEED[zoneLvl] else 0f
-                  val w = (Lv.omegaBase(omega, omegaN, tbl, omegaPrior, v.blend) * v.scale).toDouble()
+                  val w = currentOmega()
                   if (w < Tune.OMEGA_MIN_DEG_S) return
+
+                  // угол стрелки в момент последнего шага: каждый шаг сдвигаем вперёд по скорости и берём СЕРЕДИНУ (медиану),
+                  // поэтому одна неточная линия результат не портит
+                  val k = min(tkN, 6)
                   val tL = tkT[tkN - 1]
-                  for (i in 0 until tkN) { planT[i] = (tkT[i] - tL) / 1e6; planA[i] = tkA[i] }
-                  val trusted = sel.isTrusted(vl)
-                  // у выбранного по данным варианта упреждение своё; у стартового — прежнее, подстраиваемое по остановкам
-                  val effLead = if (trusted) v.lead.toDouble() else (leadMs + (v.lead - leadBase)).toDouble()
-                  Planner.plan(v, planT, planA, tkN, swDir, w, aHalfDeg.toDouble(), effLead, plan)
-                  if (!plan.ok) { lateNoted = false; return }     // стрелка уже проехала
-                  if (plan.skip) {                                   // ни один шаг стрелки не попадёт в зону на этом проходе
-                      if (nowNs - lastSkipLogNs > 1_500_000_000L) {
-                          lastSkipLogNs = nowNs
-                          lg("SKIPTICK", "pos_deg=${f1(plan.posStar)} half_deg=${f1(aHalfDeg.toDouble())} k=${plan.kStar} var=${v.desc()}")
-                      }
-                      return
+                  val vals = DoubleArray(k)
+                  for (j in 0 until k) {
+            val i = tkN - k + j
+            vals[j] = tkA[i] + swDir * w * ((tL - tkT[i]) / 1e9)
                   }
-                  val remaining = plan.remDeg
-                  val tFire = tL + (plan.tFireMs * 1e6).toLong()
+                  vals.sort()
+                  val thHat = if (k % 2 == 1) vals[k / 2] else 0.5 * (vals[k / 2 - 1] + vals[k / 2])
+
+                  // сколько градусов осталось до зоны (меньше нуля = стрелка уже проехала)
+                  val remaining = -thHat * swDir
+                  if (remaining < 0.0) { lateNoted = false; return }
+                  val tCross = tL + (remaining / w * 1e9).toLong()
+                  val tFire = tCross - leadMs * 1_000_000L
                   val etaMs = (tFire - nowNs) / 1e6
                   val halfMs = min(aHalfDeg / w * 1000.0, Tune.LATE_CAP_MS)
+
                   if (etaMs > Tune.COMMIT_MS) return                      // рано, ждём свежие кадры
                   if (etaMs < -halfMs * Tune.LATE_TOL_FRAC) {             // опоздали -> ждём следующий проход, лучше не нажимать криво
-                      if (!lateNoted) {
-                          skippedLate++; lateNoted = true
-                          lg("LATE", "eta_ms=${f1(etaMs)} half_ms=${f1(halfMs)} rem_deg=${f1(remaining)} w=${f1(w)} lead=${f1(effLead)}")
-                      }
-                      return
+            if (!lateNoted) {
+                skippedLate++; lateNoted = true
+                lg("LATE", "eta_ms=${f1(etaMs)} half_ms=${f1(halfMs)} rem_deg=${f1(remaining)} w=${f1(w.toDouble())} lead=$leadMs")
+            }
+            return
                   }
-                  val decMs = ((nowNs - lastTickNs) / 1e6).toFloat()
+
                   if (etaMs > 0) waitUntil(tFire)
-                  fireCallNs = System.nanoTime()
                   click()
                   fireNs = System.nanoTime()
                   blockUntilNs = fireNs + Tune.REARM_MS * 1_000_000L
                   waitChange = true; lastZx = aZx; lastZy = aZy
-                  fireDir = swDir; fireOmega = w.toFloat()
+                  fireDir = swDir; fireOmega = w
                   calibPending = true
-                  fireTrusted = trusted
-                  curV = v
-                  stealTaps++
-                  // запись прохода для повторного прогона вариантов: шаги стрелки относительно момента нажатия
-                  val pn = tkN
-                  val pt = DoubleArray(pn) { (tkT[it] - fireCallNs) / 1e6 }
-                  val pa = FloatArray(pn) { tkA[it] }
-                  val omTrue = if (omegaN > 0) { if (tbl > 0f && abs(omega - tbl) < 0.08f * tbl) tbl else omega } else if (tbl > 0f) tbl else omegaPrior
-                  curPass = Pass(vl, aHalfDeg, swDir, pn, pt, pa, omega, omegaN, tbl, omegaPrior, omTrue, decMs, v.id, v.lead, v.tick)
-                  firePredS = Planner.predStop(plan.p0, plan.step, (fireCallNs - tL) / 1e6, sel.latMed)
-                  lg("FIRE", "n=$clicks w=${f1(w)} lead=${f1(effLead)} eta_ms=${f1(etaMs)} rem_deg=${f1(remaining)} half_ms=${f1(halfMs)} " +
-                      "half_deg=${f1(aHalfDeg.toDouble())} lvl_by_zone=${zoneLvl + 1} lvl_var=${vl + 1} w_meas=${f1(omega.toDouble())} tick_age_ms=${f1((fireNs - lastTickNs) / 1e6)} ticks=$tkN " +
-                      "var=${v.desc()} trusted=${if (trusted) 1 else 0} pred_s=${f1(firePredS)} lat_hat=${f1(sel.latMed)} wall=${wallClock()}")
+                  lg("FIRE", "n=$clicks w=${f1(w.toDouble())} lead=$leadMs eta_ms=${f1(etaMs)} rem_deg=${f1(remaining)} half_ms=${f1(halfMs)} " +
+            "half_deg=${f1(aHalfDeg.toDouble())} lvl_by_zone=${zoneLvl + 1} w_meas=${f1(omega.toDouble())} tick_age_ms=${f1((fireNs - lastTickNs) / 1e6)} ticks=$tkN wall=${wallClock()}")
                   saveSnap("fire")
               }
-              // ---------- выбор варианта по данным ----------
-              private fun loadSel() {
-                  try {
-                      val f = java.io.File(filesDir, "variants.txt")
-                      if (f.exists()) sel.fromText(f.readText())
-                      sel.checkTickModel(); sel.latencyStats()
-                  } catch (e: Exception) { lastErr = "loadSel: $e" }
-              }
-              private fun saveSel() {
-                  try { java.io.File(filesDir, "variants.txt").writeText(sel.toText()) } catch (e: Exception) { lastErr = "saveSel: $e" }
-              }
-              // Конец кражи (промах) или остановка: в фоне прогоняем все варианты по записанным проходам и выбираем лучший.
-              // Замена вступает в силу только между кражами; после неё вызывается after (запись журнала).
-              private fun finishSteal(after: (() -> Unit)?) {
-                  Thread {
-                      try {
-                          android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                          synchronized(replayLock) {
-                              val t0 = System.nanoTime()
-                              sel.checkTickModel(); sel.latencyStats()
-                              for (l in 0 until Lv.N) {
-                                  var cnt = 0
-                                  synchronized(sel.passes) { for (p in sel.passes) if (p.lvl == l && p.valid) cnt++ }
-                                  if (cnt == 0 || cnt == seenN[l]) continue
-                                  seenN[l] = cnt
-                                  lg("VARIANTS", sel.replayLevel(l, leadBase).line())
-                              }
-                              lg("VARIANTS", "tickOk=${sel.tickOk} (${sel.tickNote}) lat_med=${f1(sel.latMed)} lat_sd=${f1(sel.latSd)} jit=${f1(sel.jitterMs)} n=${sel.latN} replay_ms=${f1((System.nanoTime() - t0) / 1e6)}")
-                              for (m in sel.commit(stealTaps > 0)) lg("VARIANTS", m)
-                              saveSel()
-                          }
-                      } catch (e: Exception) {
-                          lastErr = "replay: $e"
-                      }
-                      after?.invoke()
-                  }.apply { isDaemon = true; start() }
-              }
+
               // ---------- журнал попыток и снимки ----------
               // Нужны, чтобы по записи экрана и файлам из «Загрузок» можно было разобрать каждую попытку: когда нажали,
               // что прогнозировали, где остановилась стрелка и на сколько мс ошиблись.
               private fun f1(v: Double): String = String.format(java.util.Locale.US, "%.1f", v)
+
               private fun wallClock(): String =
                   java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+
               private fun lg(tag: String, msg: String) {
                   val t = (System.nanoTime() - runT0Ns) / 1_000_000L
                   synchronized(logLines) { if (logLines.size < Tune.LOG_MAX_LINES) logLines.add("$t $tag $msg") }
               }
+
               private fun stopStats(): String = synchronized(stopErrs) {
                   val n = stopErrs.size
                   if (n == 0) {
-                      "остановок стрелки не замечено"
+            "остановок стрелки не замечено"
                   } else {
-                      var mean = 0.0
-                      var mx = 0.0
-                      for (v in stopErrs) { mean += v; if (abs(v) > mx) mx = abs(v) }
-                      mean /= n
-                      var sd = 0.0
-                      for (v in stopErrs) sd += (v - mean) * (v - mean)
-                      sd = sqrt(sd / n)
-                      "ошибка остановки, мс (+ рано, − поздно): среднее ${f1(mean)}, разброс ±${f1(sd)}, макс ${f1(mx)}, n=$n"
+            var mean = 0.0
+            var mx = 0.0
+            for (v in stopErrs) { mean += v; if (abs(v) > mx) mx = abs(v) }
+            mean /= n
+            var sd = 0.0
+            for (v in stopErrs) sd += (v - mean) * (v - mean)
+            sd = sqrt(sd / n)
+            "ошибка остановки, мс (+ рано, − поздно): среднее ${f1(mean)}, разброс ±${f1(sd)}, макс ${f1(mx)}, n=$n"
                   }
               }
+
               private fun runSummary(): String {
                   val ln = if (framesDist > 0) framesLine * 100 / framesDist else 0
                   return "taps=$clicks ok=$tapOk fail=$tapFail hits=$hits misses=$misses crossings=$crossN late_skips=$skippedLate " +
-                      "lead_ms=$leadMs speed_degps=${omega.toInt()} turns=$turns line_found_pct=$ln | ${stopStats()}" +
-                      (lastErr?.let { " | last_error=$it" } ?: "")
+            "lead_ms=$leadMs speed_degps=${omega.toInt()} turns=$turns line_found_pct=$ln | ${stopStats()}" +
+            (lastErr?.let { " | last_error=$it" } ?: "")
               }
+
               @Suppress("DEPRECATION")
               private fun runHeader(): String {
                   var ver = "?"
                   try { ver = packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) {}
                   return "device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.SDK_INT} app=$ver screen=${W}x$H " +
-                      "area=$fx,$fy,${fw}x$fh tap=$tx,$ty tol=$tol color=#${String.format(java.util.Locale.US, "%06X", color and 0xFFFFFF)} " +
-                      "lead_start=$leadBase stride=$gS piv=${if (pivOk) "${pivX.toInt()},${pivY.toInt()}" else "none"} run=$runId start=$runStartWall"
+            "area=$fx,$fy,${fw}x$fh tap=$tx,$ty tol=$tol color=#${String.format(java.util.Locale.US, "%06X", color and 0xFFFFFF)} " +
+            "lead_start=$leadBase stride=$gS piv=${if (pivOk) "${pivX.toInt()},${pivY.toInt()}" else "none"} run=$runId start=$runStartWall"
               }
+
               private fun saveToDownloads(name: String, mime: String, writer: (java.io.OutputStream) -> Unit): String {
                   return try {
-                      if (Build.VERSION.SDK_INT >= 29) {
-                          val cv = ContentValues().apply {
-                              put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                              put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                              put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                          }
-                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
-                          if (uri == null) {
-                              "не удалось создать файл"
-                          } else {
-                              contentResolver.openOutputStream(uri)?.use { writer(it) }
-                              "Загрузки/$name"
-                          }
-                      } else {
-                          val dir = getExternalFilesDir(null) ?: filesDir
-                          val f = java.io.File(dir, name)
-                          f.outputStream().use { writer(it) }
-                          f.absolutePath
-                      }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val cv = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                if (uri == null) {
+                    "не удалось создать файл"
+                } else {
+                    contentResolver.openOutputStream(uri)?.use { writer(it) }
+                    "Загрузки/$name"
+                }
+            } else {
+                val dir = getExternalFilesDir(null) ?: filesDir
+                val f = java.io.File(dir, name)
+                f.outputStream().use { writer(it) }
+                f.absolutePath
+            }
                   } catch (e: Exception) {
-                      "ошибка записи: $e"
+            "ошибка записи: $e"
                   }
               }
+
               private fun writeRunLog(notify: Boolean) {
                   if (logSaved) return
                   logSaved = true
@@ -1975,15 +1551,16 @@ jobs:
                   val header = runHeader()
                   val body = synchronized(logLines) { logLines.joinToString("\n") }
                   val text = "# Clicker log\n# $header\n# $summary\n" +
-                      "# строки: t_мс  событие  значения  (t_мс — от нажатия старта; wall — часы телефона)\n$body\n"
+            "# строки: t_мс  событие  значения  (t_мс — от нажатия старта; wall — часы телефона)\n$body\n"
                   val name = "Clicker_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
                   val shortMsg = "Стоп. Нажатий $clicks, попаданий $hits, промахов $misses. " + stopStats()
                   Thread {
-                      try { java.io.File(filesDir, "last_log.txt").writeText(text) } catch (e: Exception) {}
-                      val where = saveToDownloads(name, "text/plain") { it.write(text.toByteArray(Charsets.UTF_8)) }
-                      if (notify) toast("$shortMsg. Лог: $where")
+            try { java.io.File(filesDir, "last_log.txt").writeText(text) } catch (e: Exception) {}
+            val where = saveToDownloads(name, "text/plain") { it.write(text.toByteArray(Charsets.UTF_8)) }
+            if (notify) toast("$shortMsg. Лог: $where")
                   }.start()
               }
+
               // Снимок «что видит программа»: последний кадр рамки; розовая линия — найденная стрелка, голубой крест — ось качания,
               // белая линия — направление «ось -> зона», белый крест — центр зоны.
               private fun saveSnap(tag: String) {
@@ -2007,207 +1584,219 @@ jobs:
                   val pvy = pivY
                   val name = "Clicker_snap_" + runId + "_" + snapCount + "_" + tag + ".png"
                   Thread {
-                      try {
-                          val colors = IntArray(w * h) { pix[it] or (0xFF shl 24) }
-                          val small = Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
-                          val big = Bitmap.createScaledBitmap(small, w * 2, h * 2, false)
-                          val cv = Canvas(big)
-                          val p = Paint(Paint.ANTI_ALIAS_FLAG)
-                          p.style = Paint.Style.STROKE
-                          p.strokeWidth = 2f
-                          fun mapX(x: Double): Float = ((x - gx) / sc * 2.0).toFloat()
-                          fun mapY(y: Double): Float = ((y - gy) / sc * 2.0).toFloat()
-                          if (hasLine) {
-                              p.color = Color.MAGENTA
-                              cv.drawLine(mapX(lx - ux * 600), mapY(ly - uy * 600), mapX(lx + ux * 600), mapY(ly + uy * 600), p)
-                          }
-                          if (pvOk) {
-                              p.color = Color.CYAN
-                              cv.drawLine(mapX(pvx) - 10f, mapY(pvy), mapX(pvx) + 10f, mapY(pvy), p)
-                              cv.drawLine(mapX(pvx), mapY(pvy) - 10f, mapX(pvx), mapY(pvy) + 10f, p)
-                              p.color = Color.WHITE
-                              cv.drawLine(mapX(pvx), mapY(pvy), mapX(zx), mapY(zy), p)
-                          }
-                          p.color = Color.WHITE
-                          cv.drawLine(mapX(zx) - 8f, mapY(zy), mapX(zx) + 8f, mapY(zy), p)
-                          cv.drawLine(mapX(zx), mapY(zy) - 8f, mapX(zx), mapY(zy) + 8f, p)
-                          saveToDownloads(name, "image/png") { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                      } catch (e: Exception) {
-                          lastErr = "snap: $e"
-                      }
+            try {
+                val colors = IntArray(w * h) { pix[it] or (0xFF shl 24) }
+                val small = Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
+                val big = Bitmap.createScaledBitmap(small, w * 2, h * 2, false)
+                val cv = Canvas(big)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 2f
+                fun mapX(x: Double): Float = ((x - gx) / sc * 2.0).toFloat()
+                fun mapY(y: Double): Float = ((y - gy) / sc * 2.0).toFloat()
+                if (hasLine) {
+                    p.color = Color.MAGENTA
+                    cv.drawLine(mapX(lx - ux * 600), mapY(ly - uy * 600), mapX(lx + ux * 600), mapY(ly + uy * 600), p)
+                }
+                if (pvOk) {
+                    p.color = Color.CYAN
+                    cv.drawLine(mapX(pvx) - 10f, mapY(pvy), mapX(pvx) + 10f, mapY(pvy), p)
+                    cv.drawLine(mapX(pvx), mapY(pvy) - 10f, mapX(pvx), mapY(pvy) + 10f, p)
+                    p.color = Color.WHITE
+                    cv.drawLine(mapX(pvx), mapY(pvy), mapX(zx), mapY(zy), p)
+                }
+                p.color = Color.WHITE
+                cv.drawLine(mapX(zx) - 8f, mapY(zy), mapX(zx) + 8f, mapY(zy), p)
+                cv.drawLine(mapX(zx), mapY(zy) - 8f, mapX(zx), mapY(zy) + 8f, p)
+                saveToDownloads(name, "image/png") { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } catch (e: Exception) {
+                lastErr = "snap: $e"
+            }
                   }.start()
               }
+
               // ---------- окна ----------
               // alpha < 0.8: Android 12+ блокирует нажатия сквозь окна непрозрачнее 0.8
               private fun lp(w: Int, h: Int, touch: Boolean, x: Int, y: Int): WindowManager.LayoutParams {
                   val q = WindowManager.LayoutParams(
-                      w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                          (if (touch) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
-                      PixelFormat.TRANSLUCENT)
+            w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (touch) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+            PixelFormat.TRANSLUCENT)
                   q.gravity = Gravity.TOP or Gravity.START
                   q.x = x
                   q.y = y
                   q.alpha = 0.7f
                   if (Build.VERSION.SDK_INT >= 28)
-                      q.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            q.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                   return q
               }
+
               // точки для прицеливания: зелёная двигает рамку, белая меняет размер, оранжевая — место нажатия
               private inner class Handle(col: Int, var x: Int, var y: Int, val onMove: (Int, Int) -> Unit) {
                   val v = View(this@OverlayService).apply {
-                      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col); setStroke(5, Color.WHITE) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col); setStroke(5, Color.WHITE) }
                   }
                   val p = lp(S, S, true, x, y)
                   var attached = false
                   init {
-                      var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-                      v.setOnTouchListener { _, e ->
-                          when (e.action) {
-                              MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = x; oy = y }
-                              MotionEvent.ACTION_MOVE -> {
-                                  moveTo(ox + (e.rawX - sx).toInt(), oy + (e.rawY - sy).toInt()); onMove(x, y)
-                              }
-                              MotionEvent.ACTION_UP -> save()
-                          }
-                          true
-                      }
+            var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+            v.setOnTouchListener { _, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = x; oy = y }
+                    MotionEvent.ACTION_MOVE -> {
+                        moveTo(ox + (e.rawX - sx).toInt(), oy + (e.rawY - sy).toInt()); onMove(x, y)
+                    }
+                    MotionEvent.ACTION_UP -> save()
+                }
+                true
+            }
                   }
                   fun show() { if (!attached) { try { wm.addView(v, p); attached = true } catch (e: Exception) {} } }
                   fun hide() { if (attached) { try { wm.removeView(v) } catch (e: Exception) {}; attached = false } }
                   fun moveTo(nx: Int, ny: Int) { x = nx; y = ny; p.x = nx; p.y = ny; if (attached) wm.updateViewLayout(v, p) }
               }
+
               private fun relayout() {
                   frameP.x = fx; frameP.y = fy; frameP.width = fw; frameP.height = fh
                   wm.updateViewLayout(frameV, frameP)
                   moveH.moveTo(fx - S / 2, fy - S / 2)
                   sizeH.moveTo(fx + fw - S / 2, fy + fh - S / 2)
               }
+
               private fun relayoutAll() {
                   relayout()
                   targetH.moveTo(tx - S / 2, ty - S / 2)
                   if (!expanded) {
-                      hudP.x = hudX; hudP.y = hudY
-                      hudP.width = bubbleSize(); hudP.height = bubbleSize()
-                      wm.updateViewLayout(hudRoot, hudP)
+            hudP.x = hudX; hudP.y = hudY
+            hudP.width = bubbleSize(); hudP.height = bubbleSize()
+            wm.updateViewLayout(hudRoot, hudP)
                   }
               }
+
               private fun applyAim() {
                   if (aiming && !running) {
-                      moveH.show(); sizeH.show(); targetH.show()
-                      relayoutAll()
+            moveH.show(); sizeH.show(); targetH.show()
+            relayoutAll()
                   } else {
-                      moveH.hide(); sizeH.hide(); targetH.hide()
+            moveH.hide(); sizeH.hide(); targetH.hide()
                   }
               }
+
               private fun aimAction() {
                   if (running) toggle()
                   aiming = !aiming
                   applyAim()
                   collapse()
               }
+
               // ---------- кружок ----------
               private inner class BubbleView : View(this@OverlayService) {
                   private val pr = Paint(Paint.ANTI_ALIAS_FLAG)
                   private var phase = 0f
                   private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-                      duration = 1000
-                      repeatCount = ValueAnimator.INFINITE
-                      addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+            duration = 1000
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { phase = it.animatedValue as Float; invalidate() }
                   }
+
                   fun sync() {
-                      if (running) { if (!anim.isRunning) anim.start() } else { anim.cancel(); phase = 0f; invalidate() }
+            if (running) { if (!anim.isRunning) anim.start() } else { anim.cancel(); phase = 0f; invalidate() }
                   }
+
                   override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
+
                   override fun onDraw(c: Canvas) {
-                      val w = width.toFloat()
-                      val m = w / 2f
-                      val base = m * 0.80f
-                      val now = System.nanoTime()
-                      val green = Color.parseColor("#00E676")
-                      val flash = now < flashUntilNs         // нажатие
-                      val touch = now < contactUntilNs       // стрелка коснулась зоны
-                      if (running) {
-                          pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.10f; pr.color = green
-                          pr.alpha = (200 * (1f - phase)).toInt()
-                          c.drawCircle(m, m, base + (m - base) * phase, pr)
-                      }
-                      pr.style = Paint.Style.FILL
-                      pr.color = if (flash) Color.WHITE else if (touch) Color.parseColor("#00C853") else Color.parseColor("#F2151A21")
-                      c.drawCircle(m, m, base, pr)
-                      pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.10f
-                      pr.color = if (running) green else Color.WHITE
-                      c.drawCircle(m, m, base, pr)
-                      val col = color
-                      pr.style = Paint.Style.FILL
-                      pr.color = col
-                      c.drawCircle(m, m, base * 0.58f, pr)
-                      val lum = Color.red(col) * 0.3 + Color.green(col) * 0.6 + Color.blue(col) * 0.1
-                      pr.color = if (lum > 140) Color.BLACK else Color.WHITE
-                      if (running) {
-                          val s = base * 0.22f
-                          c.drawRoundRect(RectF(m - s, m - s, m + s, m + s), s * 0.25f, s * 0.25f, pr)
-                      } else {
-                          val s = base * 0.26f
-                          val path = Path()
-                          path.moveTo(m - s * 0.7f, m - s)
-                          path.lineTo(m + s, m)
-                          path.lineTo(m - s * 0.7f, m + s)
-                          path.close()
-                          c.drawPath(path, pr)
-                      }
-                      // две лампочки: слева — стрелка движется (найдена), справа — зона найдена
-                      pr.style = Paint.Style.FILL
-                      pr.color = if (now - lastLineNs < 150_000_000L) Color.parseColor("#00E5FF") else Color.DKGRAY
-                      c.drawCircle(m - m * 0.30f, w * 0.92f, m * 0.14f, pr)
-                      pr.color = if (seenZ) col else Color.DKGRAY
-                      c.drawCircle(m + m * 0.30f, w * 0.92f, m * 0.14f, pr)
-                      if (ClickerAccessibility.inst == null) {
-                          pr.style = Paint.Style.FILL; pr.color = Color.parseColor("#E53935")
-                          c.drawCircle(w * 0.84f, w * 0.16f, m * 0.24f, pr)
-                          pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.05f; pr.color = Color.WHITE
-                          c.drawCircle(w * 0.84f, w * 0.16f, m * 0.24f, pr)
-                      }
+            val w = width.toFloat()
+            val m = w / 2f
+            val base = m * 0.80f
+            val now = System.nanoTime()
+            val green = Color.parseColor("#00E676")
+            val flash = now < flashUntilNs         // нажатие
+            val touch = now < contactUntilNs       // стрелка коснулась зоны
+            if (running) {
+                pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.10f; pr.color = green
+                pr.alpha = (200 * (1f - phase)).toInt()
+                c.drawCircle(m, m, base + (m - base) * phase, pr)
+            }
+            pr.style = Paint.Style.FILL
+            pr.color = if (flash) Color.WHITE else if (touch) Color.parseColor("#00C853") else Color.parseColor("#F2151A21")
+            c.drawCircle(m, m, base, pr)
+            pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.10f
+            pr.color = if (running) green else Color.WHITE
+            c.drawCircle(m, m, base, pr)
+            val col = color
+            pr.style = Paint.Style.FILL
+            pr.color = col
+            c.drawCircle(m, m, base * 0.58f, pr)
+            val lum = Color.red(col) * 0.3 + Color.green(col) * 0.6 + Color.blue(col) * 0.1
+            pr.color = if (lum > 140) Color.BLACK else Color.WHITE
+            if (running) {
+                val s = base * 0.22f
+                c.drawRoundRect(RectF(m - s, m - s, m + s, m + s), s * 0.25f, s * 0.25f, pr)
+            } else {
+                val s = base * 0.26f
+                val path = Path()
+                path.moveTo(m - s * 0.7f, m - s)
+                path.lineTo(m + s, m)
+                path.lineTo(m - s * 0.7f, m + s)
+                path.close()
+                c.drawPath(path, pr)
+            }
+            // две лампочки: слева — стрелка движется (найдена), справа — зона найдена
+            pr.style = Paint.Style.FILL
+            pr.color = if (now - lastLineNs < 150_000_000L) Color.parseColor("#00E5FF") else Color.DKGRAY
+            c.drawCircle(m - m * 0.30f, w * 0.92f, m * 0.14f, pr)
+            pr.color = if (seenZ) col else Color.DKGRAY
+            c.drawCircle(m + m * 0.30f, w * 0.92f, m * 0.14f, pr)
+            if (ClickerAccessibility.inst == null) {
+                pr.style = Paint.Style.FILL; pr.color = Color.parseColor("#E53935")
+                c.drawCircle(w * 0.84f, w * 0.16f, m * 0.24f, pr)
+                pr.style = Paint.Style.STROKE; pr.strokeWidth = m * 0.05f; pr.color = Color.WHITE
+                c.drawCircle(w * 0.84f, w * 0.16f, m * 0.24f, pr)
+            }
                   }
               }
+
               private fun attachBubbleTouch(v: View) {
                   val slop = ViewConfiguration.get(this).scaledTouchSlop
                   var downX = 0f; var downY = 0f; var sx = 0; var sy = 0
                   var moved = false
                   var longDone = false
                   val longRun = Runnable {
-                      longDone = true
-                      v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                      if (expanded) collapse() else expand()
+            longDone = true
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (expanded) collapse() else expand()
                   }
                   v.setOnTouchListener { _, e ->
-                      when (e.action) {
-                          MotionEvent.ACTION_DOWN -> {
-                              downX = e.rawX; downY = e.rawY; sx = hudX; sy = hudY
-                              moved = false; longDone = false
-                              ui.postDelayed(longRun, 380)
-                          }
-                          MotionEvent.ACTION_MOVE -> {
-                              val dx = e.rawX - downX
-                              val dy = e.rawY - downY
-                              if (!moved && (abs(dx) > slop || abs(dy) > slop)) { moved = true; ui.removeCallbacks(longRun) }
-                              if (moved && !expanded) {
-                                  hudX = sx + dx.toInt(); hudY = sy + dy.toInt()
-                                  hudP.x = hudX; hudP.y = hudY
-                                  wm.updateViewLayout(hudRoot, hudP)
-                              }
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              ui.removeCallbacks(longRun)
-                              if (moved && !expanded) snap()
-                              else if (!moved && !longDone) { if (expanded) collapse() else toggle() }
-                          }
-                          MotionEvent.ACTION_CANCEL -> ui.removeCallbacks(longRun)
-                      }
-                      true
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; sx = hudX; sy = hudY
+                    moved = false; longDone = false
+                    ui.postDelayed(longRun, 380)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!moved && (abs(dx) > slop || abs(dy) > slop)) { moved = true; ui.removeCallbacks(longRun) }
+                    if (moved && !expanded) {
+                        hudX = sx + dx.toInt(); hudY = sy + dy.toInt()
+                        hudP.x = hudX; hudP.y = hudY
+                        wm.updateViewLayout(hudRoot, hudP)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    ui.removeCallbacks(longRun)
+                    if (moved && !expanded) snap()
+                    else if (!moved && !longDone) { if (expanded) collapse() else toggle() }
+                }
+                MotionEvent.ACTION_CANCEL -> ui.removeCallbacks(longRun)
+            }
+            true
                   }
               }
+
               // прилипание кружка к краю экрана
               private fun snap() {
                   val b = bubbleSize()
@@ -2216,21 +1805,22 @@ jobs:
                   val fromX = hudX
                   val fromY = hudY
                   ValueAnimator.ofFloat(0f, 1f).apply {
-                      duration = 220
-                      interpolator = DecelerateInterpolator()
-                      addUpdateListener {
-                          val t = it.animatedValue as Float
-                          hudX = (fromX + (targetX - fromX) * t).toInt()
-                          hudY = (fromY + (targetY - fromY) * t).toInt()
-                          if (!expanded) {
-                              hudP.x = hudX; hudP.y = hudY
-                              try { wm.updateViewLayout(hudRoot, hudP) } catch (e: Exception) {}
-                          }
-                      }
-                      start()
+            duration = 220
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                hudX = (fromX + (targetX - fromX) * t).toInt()
+                hudY = (fromY + (targetY - fromY) * t).toInt()
+                if (!expanded) {
+                    hudP.x = hudX; hudP.y = hudY
+                    try { wm.updateViewLayout(hudRoot, hudP) } catch (e: Exception) {}
+                }
+            }
+            start()
                   }
                   save()
               }
+
               private fun roundBtn(label: String, bg: Int, size: Int): TextView {
                   val t = TextView(this)
                   t.text = label
@@ -2241,17 +1831,19 @@ jobs:
                   t.layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
                   return t
               }
+
               private fun addMenu(v: View, mx: Float, my: Float, i: Int, onClick: () -> Unit) {
                   v.scaleX = 0f; v.scaleY = 0f; v.alpha = 0f
                   v.setOnClickListener {
-                      v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                      onClick()
+            v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            onClick()
                   }
                   hudRoot.addView(v)
                   menuViews.add(v)
                   v.animate().translationX(mx).translationY(my).scaleX(1f).scaleY(1f).alpha(1f)
-                      .setStartDelay(i * 22L).setDuration(240).setInterpolator(OvershootInterpolator(1.4f)).start()
+            .setStartDelay(i * 22L).setDuration(240).setInterpolator(OvershootInterpolator(1.4f)).start()
               }
+
               // меню: ровно две кнопки — цвет зоны и рамка слежения
               private fun expand() {
                   if (expanded) return
@@ -2263,40 +1855,43 @@ jobs:
                   hudP.width = m; hudP.height = m
                   hudP.x = cx - m / 2; hudP.y = cy - m / 2
                   wm.updateViewLayout(hudRoot, hudP)
+
                   val a = (b * 0.9f).toInt()
                   val r1 = b * 1.35f
                   val acts = listOf(
-                      Act("💧", Color.parseColor("#1E88E5"), 180) { startPipette() },
-                      Act("🎯", Color.parseColor("#43A047"), 0) { aimAction() }
+            Act("💧", Color.parseColor("#1E88E5"), 180) { startPipette() },
+            Act("🎯", Color.parseColor("#43A047"), 0) { aimAction() }
                   )
                   var i = 0
                   for (act in acts) {
-                      val v = roundBtn(act.label, act.bg, a)
-                      val rad = Math.toRadians(act.deg.toDouble())
-                      addMenu(v, (r1 * cos(rad)).toFloat(), (r1 * sin(rad)).toFloat(), i++) { act.onClick() }
+            val v = roundBtn(act.label, act.bg, a)
+            val rad = Math.toRadians(act.deg.toDouble())
+            addMenu(v, (r1 * cos(rad)).toFloat(), (r1 * sin(rad)).toFloat(), i++) { act.onClick() }
                   }
                   bubble.bringToFront()
                   keepMenu()
               }
+
               private fun collapse(animated: Boolean = true) {
                   if (!expanded) return
                   expanded = false
                   ui.removeCallbacks(menuClose)
                   val finish = Runnable {
-                      if (!expanded) {
-                          for (v in menuViews) hudRoot.removeView(v)
-                          menuViews.clear()
-                          hudP.width = bubbleSize(); hudP.height = bubbleSize()
-                          hudP.x = hudX; hudP.y = hudY
-                          try { wm.updateViewLayout(hudRoot, hudP) } catch (e: Exception) {}
-                      }
+            if (!expanded) {
+                for (v in menuViews) hudRoot.removeView(v)
+                menuViews.clear()
+                hudP.width = bubbleSize(); hudP.height = bubbleSize()
+                hudP.x = hudX; hudP.y = hudY
+                try { wm.updateViewLayout(hudRoot, hudP) } catch (e: Exception) {}
+            }
                   }
                   if (!animated || menuViews.isEmpty()) { finish.run(); return }
                   for (v in menuViews)
-                      v.animate().translationX(0f).translationY(0f).scaleX(0f).scaleY(0f).alpha(0f)
-                          .setStartDelay(0).setDuration(140).start()
+            v.animate().translationX(0f).translationY(0f).scaleX(0f).scaleY(0f).alpha(0f)
+                .setStartDelay(0).setDuration(140).start()
                   ui.postDelayed(finish, 160)
               }
+
               // ---------- пипетка: цвет зоны, ровно 3x3 пикселя ----------
               private inner class PipetteView : View(this@OverlayService) {
                   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2304,68 +1899,72 @@ jobs:
                   private var fyp = -1f
                   private var cc = 0
                   private var cells: IntArray? = null
+
                   override fun onDraw(c: Canvas) {
-                      val d = resources.displayMetrics.density
-                      val w = width.toFloat()
-                      val hint = "Коснись ЗОНЫ (цветной области) и отпусти"
-                      p.textSize = 14 * d; p.textAlign = Paint.Align.CENTER
-                      val tw = p.measureText(hint)
-                      p.style = Paint.Style.FILL; p.color = Color.parseColor("#CC000000")
-                      c.drawRoundRect(RectF(w / 2f - tw / 2f - 20 * d, 40 * d, w / 2f + tw / 2f + 20 * d, 84 * d), 22 * d, 22 * d, p)
-                      p.color = Color.WHITE
-                      c.drawText(hint, w / 2f, 68 * d, p)
-                      p.color = Color.parseColor("#CCE53935")
-                      c.drawCircle(w - 40 * d, 62 * d, 24 * d, p)
-                      p.color = Color.WHITE; p.textSize = 20 * d
-                      c.drawText("✕", w - 40 * d, 69 * d, p)
-                      val g = cells
-                      if (fxp >= 0f && g != null) {
-                          val n = 11
-                          val cs = 9 * d
-                          val size = n * cs
-                          var top = fyp - 140 * d - size / 2f
-                          if (top < 100 * d) top = fyp + 70 * d
-                          val left = (fxp - size / 2f).coerceIn(8 * d, w - size - 8 * d)
-                          p.style = Paint.Style.FILL; p.color = Color.parseColor("#EE000000")
-                          c.drawRect(left - 3 * d, top - 3 * d, left + size + 3 * d, top + size + 3 * d, p)
-                          for (i in 0 until n * n) {
-                              val v = g[i]
-                              p.color = if (v == 0) Color.DKGRAY else v
-                              val cx0 = left + (i % n) * cs
-                              val cy0 = top + (i / n) * cs
-                              c.drawRect(cx0, cy0, cx0 + cs, cy0 + cs, p)
-                          }
-                          // рамка 3x3: именно эти 9 пикселей берутся для цвета
-                          val mc = n / 2
-                          p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = Color.WHITE
-                          c.drawRect(left + (mc - 1) * cs, top + (mc - 1) * cs, left + (mc + 2) * cs, top + (mc + 2) * cs, p)
-                          p.style = Paint.Style.FILL; p.color = cc
-                          c.drawCircle(left + size / 2f, top + size + 26 * d, 16 * d, p)
-                          p.style = Paint.Style.STROKE; p.color = Color.WHITE
-                          c.drawCircle(left + size / 2f, top + size + 26 * d, 16 * d, p)
-                          c.drawCircle(fxp, fyp, 14 * d, p)
-                      }
+            val d = resources.displayMetrics.density
+            val w = width.toFloat()
+            val hint = "Коснись ЗОНЫ (цветной области) и отпусти"
+            p.textSize = 14 * d; p.textAlign = Paint.Align.CENTER
+            val tw = p.measureText(hint)
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#CC000000")
+            c.drawRoundRect(RectF(w / 2f - tw / 2f - 20 * d, 40 * d, w / 2f + tw / 2f + 20 * d, 84 * d), 22 * d, 22 * d, p)
+            p.color = Color.WHITE
+            c.drawText(hint, w / 2f, 68 * d, p)
+            p.color = Color.parseColor("#CCE53935")
+            c.drawCircle(w - 40 * d, 62 * d, 24 * d, p)
+            p.color = Color.WHITE; p.textSize = 20 * d
+            c.drawText("✕", w - 40 * d, 69 * d, p)
+
+            val g = cells
+            if (fxp >= 0f && g != null) {
+                val n = 11
+                val cs = 9 * d
+                val size = n * cs
+                var top = fyp - 140 * d - size / 2f
+                if (top < 100 * d) top = fyp + 70 * d
+                val left = (fxp - size / 2f).coerceIn(8 * d, w - size - 8 * d)
+                p.style = Paint.Style.FILL; p.color = Color.parseColor("#EE000000")
+                c.drawRect(left - 3 * d, top - 3 * d, left + size + 3 * d, top + size + 3 * d, p)
+                for (i in 0 until n * n) {
+                    val v = g[i]
+                    p.color = if (v == 0) Color.DKGRAY else v
+                    val cx0 = left + (i % n) * cs
+                    val cy0 = top + (i / n) * cs
+                    c.drawRect(cx0, cy0, cx0 + cs, cy0 + cs, p)
+                }
+                // рамка 3x3: именно эти 9 пикселей берутся для цвета
+                val mc = n / 2
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = Color.WHITE
+                c.drawRect(left + (mc - 1) * cs, top + (mc - 1) * cs, left + (mc + 2) * cs, top + (mc + 2) * cs, p)
+                p.style = Paint.Style.FILL; p.color = cc
+                c.drawCircle(left + size / 2f, top + size + 26 * d, 16 * d, p)
+                p.style = Paint.Style.STROKE; p.color = Color.WHITE
+                c.drawCircle(left + size / 2f, top + size + 26 * d, 16 * d, p)
+                c.drawCircle(fxp, fyp, 14 * d, p)
+            }
                   }
+
                   override fun onTouchEvent(e: MotionEvent): Boolean {
-                      val d = resources.displayMetrics.density
-                      val rx = e.rawX.toInt()
-                      val ry = e.rawY.toInt()
-                      when (e.action) {
-                          MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                              fxp = e.x; fyp = e.y
-                              cells = grid(rx, ry, 11)
-                              cc = pick3x3(rx, ry)
-                              invalidate()
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              val cancel = e.x > width - 80 * d && e.y < 110 * d
-                              val got = pick3x3(rx, ry)
-                              ui.post { endPipette(if (cancel) null else got) }
-                          }
-                      }
-                      return true
+            val d = resources.displayMetrics.density
+            val rx = e.rawX.toInt()
+            val ry = e.rawY.toInt()
+            when (e.action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    fxp = e.x; fyp = e.y
+                    cells = grid(rx, ry, 11)
+                    cc = pick3x3(rx, ry)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP -> {
+                    val cancel = e.x > width - 80 * d && e.y < 110 * d
+                    val got = pick3x3(rx, ry)
+                    ui.post { endPipette(if (cancel) null else got) }
+                }
+            }
+            return true
                   }
               }
+
               private fun startPipette() {
                   if (pipette != null) return
                   collapse(false)
@@ -2376,11 +1975,13 @@ jobs:
                   try { wm.addView(v, q) } catch (e: Exception) { pipette = null; return }
                   ui.postDelayed({ if (pipette === v) closePipette() }, 30000)
               }
+
               private fun closePipette() {
                   val v = pipette ?: return
                   pipette = null
                   try { wm.removeView(v) } catch (e: Exception) {}
               }
+
               private fun endPipette(c: Int?) {
                   if (pipette == null) return
                   if (c == null) { closePipette(); return }
@@ -2391,37 +1992,41 @@ jobs:
                   bubble.invalidate()
                   toast("Цвет зоны выбран")
               }
+
               // ---------- сборка интерфейса ----------
               private fun buildOverlay() {
                   frameV = View(this).apply {
-                      background = GradientDrawable().apply {
-                          shape = GradientDrawable.RECTANGLE; setColor(Color.TRANSPARENT); setStroke(4, Color.parseColor("#00FF66"))
-                      }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE; setColor(Color.TRANSPARENT); setStroke(4, Color.parseColor("#00FF66"))
+            }
                   }
                   frameP = lp(fw, fh, false, fx, fy)
                   wm.addView(frameV, frameP)
+
                   moveH = Handle(Color.parseColor("#00CC55"), fx - S / 2, fy - S / 2) { x, y ->
-                      fx = x + S / 2; fy = y + S / 2; relayout()
+            fx = x + S / 2; fy = y + S / 2; relayout()
                   }
                   sizeH = Handle(Color.WHITE, fx + fw - S / 2, fy + fh - S / 2) { x, y ->
-                      fw = max(60, x + S / 2 - fx); fh = max(60, y + S / 2 - fy); relayout()
+            fw = max(60, x + S / 2 - fx); fh = max(60, y + S / 2 - fy); relayout()
                   }
                   targetH = Handle(Color.parseColor("#FF9900"), tx - S / 2, ty - S / 2) { x, y -> tx = x + S / 2; ty = y + S / 2 }
+
                   bubble = BubbleView()
                   hudRoot = FrameLayout(this)
                   hudRoot.addView(bubble, FrameLayout.LayoutParams(bubbleSize(), bubbleSize(), Gravity.CENTER))
                   attachBubbleTouch(bubble)
                   hudRoot.setOnTouchListener { _, e ->
-                      if (e.action == MotionEvent.ACTION_OUTSIDE) collapse()
-                      false
+            if (e.action == MotionEvent.ACTION_OUTSIDE) collapse()
+            false
                   }
                   hudP = lp(bubbleSize(), bubbleSize(), true, hudX, hudY)
                   hudP.flags = hudP.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                      WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                   hudP.alpha = 0.78f
                   wm.addView(hudRoot, hudP)
                   applyAim()
               }
+
               // разница между координатами окна и экрана (вырез камеры и т.п.)
               private fun syncPos() {
                   val a = IntArray(2)
@@ -2430,6 +2035,7 @@ jobs:
                   val dy = a[1] - frameP.y
                   if (abs(dx) < 300 && abs(dy) < 300) { offX = dx; offY = dy }
               }
+
               private fun toggle() {
                   syncPos()
                   val on = !running
@@ -2438,23 +2044,24 @@ jobs:
                   bubble.sync()
                   bubble.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                   if (running) {
-                      aiming = false
-                      applyAim()
+            aiming = false
+            applyAim()
                   } else {
-                      lg("STOPRUN", "")
-                      finishSteal { writeRunLog(true) }
+            lg("STOPRUN", "")
+            writeRunLog(true)
                   }
               }
+
               private fun tickStatus() {
                   if (!alive) return
                   if (!running) syncPos()
                   bubble.invalidate()
                   ui.postDelayed({ tickStatus() }, 400)
               }
+
               override fun onDestroy() {
                   alive = false; running = false
                   if (!logSaved) { lg("DESTROY", ""); writeRunLog(false) }
-                  saveSel()
                   ui.removeCallbacksAndMessages(null)
                   if (::hudRoot.isInitialized) save()
                   closePipette()
@@ -2499,9 +2106,7 @@ jobs:
           include(":app")
           EOF_TC
       - name: Restore signing key
-        run: |
-          test -f fixed.p12 || { echo "Upload fixed.p12 to the repository root"; exit 1; }
-          cp fixed.p12 app/fixed.p12
+        run: echo "MIIKHgIBAzCCCcgGCSqGSIb3DQEHAaCCCbkEggm1MIIJsTCCBagGCSqGSIb3DQEHAaCCBZkEggWVMIIFkTCCBY0GCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFBvB2VWCGcu1NaMcVXivB/lfOyJsAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQfnnLYPpEVianLyCAtS6jewSCBNDpNpg/1LD8NqKJ1AX1avbmDbIjbYXNEelRLjMzKpDfCcrhb2CeRz36W27m9L6J0FfhryQJ82pQ+lApTKy+Yr8M/eGwu0Yb10spWR+y7sqZjK6jkYiB9mCfCZD9jPjU0wraiXNLxmHhhIK/21c3ORsamgIWDC16SFfncWeSDyKGGV9CKKab+fS/sWfdIRhiYKyPME2xN5T2138T07hQpT3Ym2AHMFsB1qCacUePlhfASFzPSN2+XTzh+4CupH6keZwcmtHH6vnZNOXnkZ2ZP1C8Z54DxiKcQ2Qclrj7PX44fuYhmgO3k+u6d8h1q9qNoe8RT1ZuhJXDL30V26k702QmMWDtDYykrrv9e4dbqtV2qVK56XAoPyRLtCkzKi05TmDgWdXLRHM0jR/lL9Gvs3GD8q2fgxa6E8LTZtKtusmBg3rl1sXsw1gxvBvI2Opn7dmVolvtN8W5MDM4lAyLN0e/wCBxrJmYC3BRPpqBpY8glzM4I53nlNCgldhksbhQbA6HSTXdW4s7Mn7gZCfhXBkFu7TxPETbqutgHvp9QY30h+mVQknottKxcIH5c4E4+xKO2sZ61WLchuPyfe50XHRjN487lorymVxDTOh/3PyTYGwbyJnKyiO43QHHzdVqzQ+66dSBEvmQeSZxaHUq6MlA9fJIPMq9WMCMs1Wr8vW0nSWBvhCT39rhHZjh2Bn0XHZxjOFGouoCVQnWMKCzKhmWLlzD/KwGm3VlK3mYNuz5MUnLb+EiqYUIIAuyXt0Owhbfk/5cgYGmDVvcD96ODI+jph2bKnPGbxrDKXgwnp0NseUqvEBLyPtAHHqrMuEXYBLETc5td3Da14ZQgWQPzHz7BQG+HHxalg4z6uIfBYR/WrmGUxO+wPPT+qnHZBSWtDpoYBEYpNrn5uqkfMgcpg7De8wlNvfnyZLttF4HYRKeH6ClGHWZxlkZ6k4SZJ9AIKoH8iHlXdq5Yi5pQHx2QNTRfqrnv63tQ2HrC7Tn9xQrUxdUU9u4YB9iY2kdSjZ8rYy/liPH+dS8S6xYV9gz1SD3AKwL5+eqZGrVhBoT97Tea2QOnmoKCi68s2sSjNISL9htHBVc05OaDYJx06vfC5hePMdpisqpcw9j74zB10jdttwV+1ElDl9fiCTAlu9rbl8cfkxY8vcTvaNOR0Fif9TARGgA20PiwS5Hi/9kNOoORP2Ao4RzXNxhCmKz6zlj+7+3TTcr7ZFxYapyYCZMZyV9cjsj9ubiRHA/PnbOtEi0a+V90qTYaj0K7J0KASeqaPXg8NdsZAQbjc+hJDv4HvAqgfyeBfWBC52jp6xpWDdESge2Fy+To9eHBZwaSORPcYzw+Veas+IGpis1rwjTfiHv/nk9UPMGV6NMFB2Y2kcSFqzNXD5aXle2KBCbZrF+xdr8F6+51c7eAUOo7PtG3RZOecwXEr4MxX3tWrTvQyuox72fuY3qkyWMbS5vZXfOL8tyDPs1bTMZYLpVOpSK0QqxmKQ50reIc5ZMGShX+bNLFybufcL4qh6fdvOTZQwrbBY6mub6jmQcjvy1ZEqalYb3XIfRiu9uE7FDJA7WFN6wJqb2SvLfjn+kjkzAwsawhfVMR/mUKmZz3ntuyocRwEOj3PhvpKSsQus+4M0poMrKgTE6MBUGCSqGSIb3DQEJFDEIHgYAawBlAHkwIQYJKoZIhvcNAQkVMRQEElRpbWUgMTc5NTgwNzI3NzQ4MTCCBAEGCSqGSIb3DQEHBqCCA/IwggPuAgEAMIID5wYJKoZIhvcNAQcBMGYGCSqGSIb3DQEFDTBZMDgGCSqGSIb3DQEFDDArBBTsxUYAlWXczyx502WiI7gL2ZsMBAICJxACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEECqLbdhr4H6F686QMl9euHeAggNw7RtopGekQfyIg8W4NjexF13rer8cMMhyGcYm6XVhBpNQO/qcse+Sf7KxRKqC0E640dCQrx2eFt/V3g6IqRWEEP6Rba2xbA56hiy54UMGCpHzkqGiqNgv82Adejfwd3avcvGdye+Y7I45vro67de9/W2/Y3c5Qk6Zj2PZ57wVc+0cSTcoA1ZMlT5q4YQwXSrWJHcDDjr1YmUgzG+GuuoWcXqEzpyEpVupIFwVKYou/l52ho28TN6qbboxfqTdIqytHaUlZlQ8H7lRb23l2moMc8Gt80UNMvjwdtABtE4PVCRZ8702ZhfwK6v/TC5sVB0s9zJE3kOoxXRFHfc1XlBcqsa4zgq4suR/TnYL+uTdHjvCXmYETbUgbJv24Oy1kyYcmgnyihEXXIR1pfJLBUr1tGe4Hb47Q/sNn1EumzFnPUg6yLs3nNBzFKxDxoGaF6rJQI4C21Q1jKudtuJJMuLn9P0s7esKljJ/CfyssTRWmAm1PaxtIHynAUE6jf07p/I2NrkNeocIrddFQVuVJNzTt+fTPgQaj4IY6ASCdFQFE7WVTj4kL2sUeSz7ZP9aGVfpdy/YdBH5nshtqgany8piDuvcw0cK8ysZFVIRPxkDWrHvb0QdJiYZE8CNz74Z3+3/eKT0QYjOZZ8h2rAPColcUDi3bcNlcV0pLPqVHbNW6yQaiHuv5WNdeHjNsmpWpZ1gwOhgdsoWOfgSGjI+N4yP9M6fBU1XldEFU7w4YqTq3zsQELZvwKvG8+HIYlV9b+q5HVygm19vcm1xWA5AksXBsI+d/hIH8wQSGGgXqoLWVP10xASxxJRWa0Es3HFmQ5vnGiiSjsCKMn0PMi96E4Pq44zVQnkRx4jWewmSoJPUMarafHp47X6zBJjLJXkj4JfRaohoUuIcqoyP7FKxcL2yG5ktnVYErbyCRYmOQtaPEVsw7PVMwdegMBnZkIRzyUGZ4o+k+4lF7wdqKTasxJAZ7yi4RO+TWMPFp8Z/pKvmibcjyzmoy+/CDtZz47BGp6HUKuDEvlkv3x0mSlfEkEcLEetBbeLBqdgVwg6bnilzIUO0HA13wbaEKrjXObu3AuR81ddXP5+uhtJbMy02VJFRYE22cW9uMaWb/hBz2lDGM/3yb9TGZ9o3GCZocMww0hriPEFHC+3h8LI5ABoAYI6BWjBNMDEwDQYJYIZIAWUDBAIBBQAEIFVTQaoI3682Iq3JUk3lxsHiZEK1o2d7vyD9O76I/GKfBBSlv3Ti8jed9dZpYf8wqKspa8UGuwICJxA=" | base64 -d > app/fixed.p12
       - name: Build
         run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
